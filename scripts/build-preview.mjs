@@ -13,6 +13,9 @@ const html = template
   .replace(/^[ \t]*<link rel="stylesheet"[^>]*>\r?\n/gm, "")
   .replace(/^[ \t]*<script src="\.\/[^"<>]+" defer><\/script>\r?\n/gm, "")
   .replace(/<button\b[^>]*\bid="open-account"[^>]*>[\s\S]*?<\/button>/, "")
+  .replace(' class="toolbox-with-board"', "")
+  .replace(/<a class="toolbox-board"[^>]*>[\s\S]*?<\/a>/, "")
+  .replace(/<iframe id="yibi-board-view"[^>]*><\/iframe>/, "")
   .replace(/<img\b[^>]*\bclass="account-art"[^>]*>/, "");
 
 const cssAssets = new Map();

@@ -212,6 +212,7 @@
     <p class="notice" id="notice" role="status" hidden></p>
     <p class="pan-hint" id="pan-hint">左右滑动探索山谷</p>
   </main>
+  <iframe id="yibi-board-view" title="伊比看板" data-src="./yibi-board/?view=forest" hidden></iframe>
   <dialog id="profile" aria-labelledby="profile-title">
     <div class="dialog-heading"><h2 id="profile-title">玩家资料</h2><form method="dialog"><button class="dialog-close" type="submit" aria-label="关闭"><svg aria-hidden="true"><use href="#close"/></svg></button></form></div>
     <div class="profile-avatar">
@@ -276,7 +277,7 @@
       <button class="warehouse-sell-all" id="warehouse-sale-confirm" type="submit">确认出售</button>
     </form>
   </dialog>
-  <dialog id="toolbox" aria-labelledby="toolbox-title">
+  <dialog id="toolbox" class="toolbox-with-board" aria-labelledby="toolbox-title">
     <h2 class="visually-hidden" id="toolbox-title">工具箱</h2>
     <form method="dialog"><button class="toolbox-close" type="submit" aria-label="关闭工具箱"></button></form>
     <button class="toolbox-option" id="open-background-music" type="button" aria-label="背景音乐清单" aria-haspopup="dialog"></button>
@@ -288,6 +289,7 @@
       <span class="toolbox-login-action">去登录</span>
     </button>
     <button class="toolbox-option" id="open-forest-controls" type="button" aria-label="神之一手"></button>
+    <a class="toolbox-board" href="#yibi-board" aria-label="任务看板，查看每日目标与待办事项"></a>
   </dialog>
   <dialog id="forest-controls" aria-labelledby="forest-controls-title">
     <div class="dialog-heading"><h2 id="forest-controls-title">神之一手</h2><form method="dialog"><button class="dialog-close" type="submit" aria-label="关闭神之一手"><svg aria-hidden="true"><use href="#close"/></svg></button></form></div>

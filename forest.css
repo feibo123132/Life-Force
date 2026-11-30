@@ -26,6 +26,15 @@ svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width:
   isolation: isolate;
   overflow: hidden;
 }
+#yibi-board-view {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  width: 100%;
+  height: 100dvh;
+  border: 0;
+  background: #526b36;
+}
 .camera {
   --scene-base-width: 100cqw;
   --scene-base-height: 100cqh;
@@ -2589,7 +2598,9 @@ button.leaderboard-summary:hover { background: #fff2c94d; }
 }
 #toolbox {
   container-type: inline-size;
-  width: min(800px, calc(100% - 12px), calc((100dvh - 12px) * 1240 / 1019));
+  --toolbox-width: 1240;
+  --toolbox-height: 1019;
+  width: min(800px, calc(100% - 12px), calc((100dvh - 12px) * var(--toolbox-width) / var(--toolbox-height)));
   max-height: none;
   padding: 0;
   border: 0;
@@ -2603,30 +2614,64 @@ button.leaderboard-summary:hover { background: #fff2c94d; }
   /* Size the dialog from its content to avoid WebKit's dialog aspect-ratio bug. */
   content: "";
   display: block;
-  padding-top: calc(100% * 1019 / 1240);
+  padding-top: calc(100% * var(--toolbox-height) / var(--toolbox-width));
+}
+#toolbox.toolbox-with-board {
+  --toolbox-width: 1229;
+  --toolbox-height: 1280;
+  background: url("./assets/toolbox-panel-board.webp") center top / 100% auto no-repeat;
 }
 #toolbox button { position: absolute; padding: 0; border: 0; background: none; }
-#toolbox button:hover { background-color: #fff4c91c; }
-#toolbox button:focus-visible { outline: 2px solid #507432; outline-offset: 1px; }
-.toolbox-close { top: 5.1%; left: 85.9%; width: 10.5%; height: 12.8%; border-radius: 50%; }
-.toolbox-option { left: 9.2%; right: 9.1%; height: 15.2%; border-radius: 3.5cqi; }
-#toolbox #open-background-music { top: 18.7%; }
-#open-life-transfer { top: 35.8%; }
-#open-account { top: 52.8%; }
-#toolbox #open-forest-controls { top: 69.9%; left: 8.3%; right: 8.3%; height: 17.4%; }
-#toolbox #toolbox-music-switch { z-index: 1; top: 22.4%; left: 73.3%; width: 14%; height: 7.8%; border-radius: 999px; }
-#toolbox #toolbox-music-switch[aria-checked="false"] {
-  display: flex; align-items: center; justify-content: flex-end; padding-right: 2.3cqi;
-  border: .45cqi solid #fff5d4; color: #fff4d4; background: linear-gradient(#ae9a67, #756042);
-  box-shadow: 0 0 0 1px #cdb888, inset 0 1px #fff2c987;
+#toolbox :is(button, a):hover { background-color: #fff4c91c; }
+#toolbox :is(button, a):focus-visible { outline: 2px solid #507432; outline-offset: 1px; }
+.toolbox-close { top: calc(100cqi * 52 / 1240); left: 85.9%; width: 10.5%; height: 10.52cqi; border-radius: 50%; }
+.toolbox-option { left: 9.2%; right: 9.1%; height: 12.5cqi; border-radius: 3.5cqi; }
+#toolbox #open-background-music { top: 15.37cqi; }
+#open-life-transfer { top: 29.42cqi; }
+#open-account { top: 43.39cqi; }
+#toolbox #open-forest-controls { top: 57.44cqi; left: 8.3%; right: 8.3%; height: 14.3cqi; }
+#toolbox #toolbox-music-switch { z-index: 1; top: 18.41cqi; left: 73.3%; width: 14%; height: 6.41cqi; border-radius: 999px; }
+.toolbox-board {
+  position: absolute;
+  inset: 73.6cqi 10.65% auto 12.2%;
+  height: 15cqi;
+  border-radius: 3.5cqi;
+}
+#toolbox.toolbox-with-board .toolbox-close { top: 8.65cqi; left: 84.2%; width: 10.6%; height: 10.4cqi; }
+#toolbox.toolbox-with-board .toolbox-option { left: 12.2%; right: 10.65%; height: 11.8cqi; }
+#toolbox.toolbox-with-board #open-background-music { top: 19.45cqi; }
+#toolbox.toolbox-with-board #open-life-transfer { top: 32.55cqi; }
+#toolbox.toolbox-with-board #open-account { top: 45.65cqi; }
+#toolbox.toolbox-with-board #open-forest-controls { top: 58.7cqi; left: 11.25%; right: 9.6%; height: 13.75cqi; }
+#toolbox.toolbox-with-board #toolbox-music-switch { top: 22.2cqi; left: 72.55%; width: 13.55%; height: 6.15cqi; }
+#toolbox:not(.toolbox-with-board) #toolbox-music-switch[aria-checked="false"],
+#toolbox.toolbox-with-board #toolbox-music-switch[aria-checked="true"] {
+  display: flex; align-items: center;
+  border: .45cqi solid #fff5d4; color: #fff4d4;
   font-size: 2.45cqi; font-weight: 900; text-shadow: 0 1px #614a2a;
 }
-#toolbox-music-switch[aria-checked="false"]::before { content: ""; position: absolute; left: 3%; height: 94%; aspect-ratio: 1; border-radius: 50%; background: linear-gradient(#fff9dd, #f6dda6); box-shadow: 0 1px 2px #614a2a88; }
-#toolbox-music-switch[aria-checked="false"]::after { content: "关"; }
+#toolbox:not(.toolbox-with-board) #toolbox-music-switch[aria-checked="false"] {
+  justify-content: flex-end; padding-right: 2.3cqi; background: linear-gradient(#ae9a67, #756042);
+  box-shadow: 0 0 0 1px #cdb888, inset 0 1px #fff2c987;
+}
+#toolbox.toolbox-with-board #toolbox-music-switch[aria-checked="true"] {
+  padding-left: 2.45cqi; background: linear-gradient(#8ec133, #4a7c21 53%, #3e6c1e);
+  box-shadow: 0 0 0 1px #cdb888, inset 0 1px #d8f182;
+}
+#toolbox:not(.toolbox-with-board) #toolbox-music-switch[aria-checked="false"]::before,
+#toolbox.toolbox-with-board #toolbox-music-switch[aria-checked="true"]::before {
+  content: ""; position: absolute; height: 94%; aspect-ratio: 1; border-radius: 50%;
+  background: linear-gradient(#fff9dd, #f6dda6); box-shadow: 0 1px 2px #614a2a88;
+}
+#toolbox:not(.toolbox-with-board) #toolbox-music-switch[aria-checked="false"]::before { left: 3%; }
+#toolbox:not(.toolbox-with-board) #toolbox-music-switch[aria-checked="false"]::after { content: "关"; }
+#toolbox.toolbox-with-board #toolbox-music-switch[aria-checked="true"]::before { right: 3%; }
+#toolbox.toolbox-with-board #toolbox-music-switch[aria-checked="true"]::after { content: "开"; }
 .account-tool-status, .toolbox-login-action {
   position: absolute; inset: 29% 2% 29% 55.6%; display: flex; align-items: center; justify-content: center; gap: .8cqi;
   min-width: 0; padding: 0 .65cqi; border-radius: 999px; color: #754315; font-size: 1.9cqi; font-weight: 800;
 }
+#toolbox.toolbox-with-board :is(.account-tool-status, .toolbox-login-action) { inset: 27% 1.4% 27% 55.2%; }
 #account-tool-status .account-badge { padding: .35em .55em; border-radius: 999px; background: #c9e77f; color: #34751c; font-size: inherit; }
 #account-tool-status .account-badge::before { content: "✓"; display: inline-block; margin-right: .22em; }
 #account-tool-email { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

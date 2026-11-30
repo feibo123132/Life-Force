@@ -1,0 +1,166 @@
+:root {
+  --ink: #482a0e;
+  --ink-soft: #71552d;
+  --line: #d3b37c;
+  --line-strong: #b7894a;
+  --panel: #fff2ca;
+  --panel-strong: #fff8e1;
+  --brand: #507d1d;
+  --brand-soft: #e6eca8;
+  --board-leaf: #365b23;
+}
+
+body {
+  font-family: "Nunito", "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: #526b36;
+}
+
+body::before {
+  inset: 0;
+  height: auto;
+  background: linear-gradient(180deg, #263d3866, #33451a91),
+    url("../assets/peach-valley.webp") center / cover no-repeat;
+  opacity: 1;
+}
+
+body::after { display: none; }
+.app {
+  width: min(calc(100% - 48px), 1232px);
+  margin: 36px auto 26px;
+  padding: clamp(13px, 3vw, 32px);
+  gap: 14px;
+  border: 8px solid #ba762d;
+  border-radius: 37px;
+  background: radial-gradient(ellipse at 52% 44%, #fff9e6 18%, #fff1c8 80%, #ffdc95);
+  box-shadow: 0 0 0 2px #744117, 0 0 0 4px #d8a257, 0 12px 27px #202a1894,
+    inset 0 0 0 2px #ffe7aa, inset 0 0 15px #c5893866;
+}
+.app > section { scroll-margin-top: 18px; min-width: 0; }
+.app-header {
+  padding: 5px 4px 6px;
+  border: 0;
+}
+.app-header::after { display: none; }
+.app-header h1,
+.panel h2 { font-weight: 900; color: #573610; letter-spacing: .025em; }
+.app-header p { line-height: 1.55; }
+.app-header.board-masthead {
+  display: grid;
+  grid-template-areas: "title";
+  justify-items: center;
+  padding: 0;
+}
+.app-header .board-title-sign {
+  grid-area: title;
+  width: min(100%, 410px);
+  aspect-ratio: 800 / 204;
+  display: grid;
+  place-content: center;
+  padding-inline-start: clamp(48px, 7vw, 68px);
+  background: url("../assets/warehouse/wooden-sign.webp") center bottom / 100% auto no-repeat;
+  color: #fff2c5;
+  font-size: clamp(1.9rem, 5.2vw, 3rem);
+  letter-spacing: .06em;
+  -webkit-text-stroke: .105em #753c13;
+  paint-order: stroke fill;
+  text-shadow: 0 3px #68350f;
+}
+.forest-return {
+  grid-area: title;
+  align-self: start;
+  justify-self: start;
+  z-index: 1;
+  color: var(--board-leaf);
+  text-decoration: none;
+  font-weight: 800;
+}
+.forest-return:hover { text-decoration: underline; }
+
+.panel {
+  padding: clamp(13px, 2.4vw, 24px);
+  border: 1px solid #c6a66e;
+  border-radius: 23px;
+  box-shadow: inset 0 1px 0 1px #fffdf2, 0 3px 3px #996a2840;
+  backdrop-filter: none;
+}
+.panel .panel-head {
+  margin-bottom: 13px;
+  padding: 9px 11px;
+  border: 1px solid #cbb987;
+  border-radius: 15px;
+  background: radial-gradient(70% 170% at 97% 170%, #bbe580 0% 40%, #d6ed9e 41% 52%, transparent 53%),
+    linear-gradient(135deg, #fff8df, #eef0b6);
+}
+#time-allocation .panel-head { background: linear-gradient(130deg, #e4f5f8, #d4ebc0); border-color: #a4c8b6; }
+.panel .panel-head h2 { margin: 0; }
+.panel h2 { font-size: clamp(1.17rem, 2.5vw, 1.5rem); }
+.summary-item,
+.column,
+.task-category-card,
+.bedtime-review-group,
+.archive-index-panel,
+.archive-featured-card,
+.archive-card,
+.login-card,
+.category-manager-panel {
+  border-color: #ceb480;
+  background: linear-gradient(155deg, #fffdf2, #f5e7bd);
+}
+.summary-item strong { color: var(--board-leaf); }
+.board .column { --column-accent: #a06e2d; --column-tint: #f8e7ad; }
+.board .column:nth-child(2) { --column-accent: #4a7562; --column-tint: #d5eeed; }
+.board .column:nth-child(3) { --column-accent: #607f30; --column-tint: #dceba0; }
+.board .column { background: linear-gradient(165deg, var(--column-tint), #fff9e7 175px); min-height: 148px; }
+.column-head { color: #473217; font-weight: 850; }
+.column-head::before { background: var(--column-accent); }
+.task-card, .done-time-group { background: #fffaf0; border-color: #d4bd91; }
+.switch-btn.is-active { color: #fff9e8; background: var(--board-leaf); }
+.slot[data-label]:not(:has(.slot-fill))::after { color: #654c2e; text-shadow: none; }
+button { background: linear-gradient(#739e2c, #44701d); color: #fffdf0; }
+button.secondary {
+  color: #5e401c;
+  background: linear-gradient(#fff9e3, #f7e1ac);
+  border-color: #d1af73;
+  box-shadow: inset 0 1px #fffdf4;
+}
+button.danger { background: linear-gradient(#aa5140, #8c362b); }
+button.column-add { background: #fff8e2; border-style: dashed; }
+button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid #3c6820; outline-offset: 3px; }
+[hidden] { display: none !important; }
+
+#menu-toggle-btn {
+  background: linear-gradient(#8bc037, #45791a);
+  box-shadow: inset 0 0 0 2px #fff1b5, 0 2px 2px #51431c8c;
+  border: 1px solid #9e6a23;
+  border-radius: 999px;
+  color: #fffbea;
+  text-shadow: 0 1px #315216;
+}
+.menu-dropdown { background: #fff7df; border-color: #c08e4e; }
+.board-sync-status { margin: 4px 0 0; color: #56643b; font-size: .76rem; }
+.login-page {
+  background: linear-gradient(#304e2a85, #303e20cc), url("../assets/peach-valley.webp") center / cover;
+}
+.daily-quote-text, .daily-quote-source { color: #fff5d5; text-shadow: 0 1px 3px #24311c; }
+.login-logo-shell { background: #fff2c0; border-color: #b98a46; }
+.login-logo { object-fit: contain; }
+.login-mode-btn.is-active { color: #fff8dc; background: #4d752e; }
+
+@media (min-width: 760px) {
+  .board { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 720px) {
+  .app { width: calc(100% - 16px); margin-top: 17px; padding: 11px 8px 15px; border-width: 5px; border-radius: 23px; }
+  .app-header { padding: 4px; }
+  .app-header.board-masthead { grid-template-areas: "back" "title"; }
+  .forest-return { grid-area: back; }
+  .app-header .board-title-sign { max-width: 290px; }
+  .panel { padding: 9px; border-radius: 16px; }
+  .app:not(#main-app) > .app-header { padding-right: 93px; }
+  .timeline { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  .slot { height: 25px; }
+  .slot[data-label]::after { display: block; font-size: .59rem; line-height: 23px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}

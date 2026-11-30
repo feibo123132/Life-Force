@@ -218,7 +218,7 @@
       const login = await readLoginState(auth);
       if (operationAtStart !== operationCount) return;
       const wasLoggedIn = !session.hidden;
-      if (showSession(login) || promptedForLogin) return;
+      if (showSession(login) || promptedForLogin || location.hash === "#yibi-board") return;
       promptedForLogin = true;
       if (wasLoggedIn) showStatus("登录已失效，请重新登录。", true);
       openAccountDialog();

@@ -2259,8 +2259,7 @@ function updateControls() {
       activityRecordSummary(entry),
       repeat === "weekly" ? "" : `${reward} 点生命力`,
     ].filter(Boolean).join("，"));
-    const activityConfig = activityRecordConfig(habit);
-    const opensRecord = activityConfig && (day === today || entry?.[activityConfig.key]);
+    const opensRecord = activityRecordConfig(habit);
     if (adventure || opensRecord) control.setAttribute("aria-haspopup", "dialog");
     else control.removeAttribute("aria-haspopup");
     if (adventure) {
@@ -3355,8 +3354,7 @@ function toggleActionCompletion(kind, date = todayKey(), status = el["action-sta
     openAiAdventure({ kind, date, status, completed: index >= 0 });
     return;
   }
-  const config = activityRecordConfig(habit);
-  if (!skipRecordDialog && config && (date === day || state.entries[index]?.[config.key])) {
+  if (!skipRecordDialog && activityRecordConfig(habit)) {
     openWorkout(habit, date, status, state.entries[index]);
     return;
   }
@@ -3853,7 +3851,35 @@ function hideToolCursor() {
   el.camera.classList.remove("tool-cursor-active");
 }
 
+const yibiBoardView = el["yibi-board-view"];
+let worldRouteBeforeBoard = "#farm";
+
+function syncYibiBoardView() {
+  if (!yibiBoardView) return false;
+  const open = location.hash === "#yibi-board";
+  if (!open) worldRouteBeforeBoard = location.hash || "#farm";
+  const wasOpen = !yibiBoardView.hidden;
+  if (wasOpen === open) return open;
+  if (open) {
+    for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+    hideToolCursor();
+    if (!yibiBoardView.hasAttribute("src")) yibiBoardView.src = yibiBoardView.dataset.src;
+  }
+  yibiBoardView.hidden = !open;
+  el.forest.inert = open;
+  (open ? yibiBoardView : el["open-toolbox"]).focus({ preventScroll: true });
+  return open;
+}
+
+window.addEventListener("message", event => {
+  if (event.origin !== location.origin || event.source !== yibiBoardView?.contentWindow) return;
+  if (event.data === "yibi-board:return" && location.hash === "#yibi-board") {
+    location.hash = worldRouteBeforeBoard;
+  }
+});
+
 function syncWorldScene() {
+  if (syncYibiBoardView()) return;
   const inRanch = location.hash === "#ranch";
   const nextExperiment = location.hash === "#experiment";
   const ranch = el["ranch-view"];
