@@ -17,6 +17,7 @@ const defaultActionCategories = new Map([
 const legacyDailyActionGoal = 5;
 const dailyActionBonus = "daily-action-bonus";
 const whaleMoodBonus = "whale-mood-bonus";
+const boardTimeSource = "yibi-board-time";
 // The old IDs are needed to keep existing crops on the same tile where possible.
 const legacyPlots = [[2, 2], [3, 1], [1, 3], [4, 2], [2, 4]];
 for (const [rows, columns] of [[5, 5], [6, 7]]) {
@@ -977,6 +978,7 @@ function habitDetailText(habit, day, weekDone = 0) {
   const repeat = habitRepeat(habit);
   const viewingPast = day !== todayKey();
   const parts = [];
+  if (isTimeManagementAction(habit)) parts.push("看板记录满 24 小时自动完成");
   if (repeat === "weekly") {
     parts.push(`${viewingPast ? "当周" : "本周"} ${weekDone}/${habit.weeklyTarget}${weekDone >= habit.weeklyTarget ? " · 已达标" : ""}`);
   } else if (repeat === "once" && habit.category !== "inspiration") {
@@ -1065,7 +1067,7 @@ function renderActionCalendar() {
     // 周常打卡不给生命力，文案说清「已打卡 / 已达标」，别写成 +N。
     // 日抛行动在历史那天补记时点明「补记」，和当天的「标记完成」区分开。
     const status = !actionable ? "已在其它日期完成"
-      : entry?.source === "finance-link" ? "自动完成"
+      : entry?.source === "finance-link" || entry?.source === boardTimeSource ? "自动完成"
       : entry && isAiAdventure(habit) ? "当天已打卡 · 可撤销"
       : repeat === "weekly"
         ? (weekMet ? "已达标" : entry ? "已打卡" : `达标可得 +${actionReward(habit)}`)
@@ -1224,7 +1226,7 @@ function actionLeaderboardDetail(habitId) {
     .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
     .map(entry => ({
       name: formatDate(entry.date),
-      note: `${weekdayOf(entry.date)}${entry.source === "finance-link" ? " · 自动" : ""}`,
+      note: `${weekdayOf(entry.date)}${entry.source === "finance-link" || entry.source === boardTimeSource ? " · 自动" : ""}`,
       points: actionReward(entry),
     }));
   return leaderboardDetailNode(rows, [], "这项行动还没有记录。");
@@ -1568,10 +1570,10 @@ function renderActionCategories() {
   actionCategories.set("other", defaultActionCategories.get("other"));
   if (!actionCategories.has(actionFilter)) actionFilter = "all";
   const tabs = el["action-categories"];
-  const select = el["action-category"];
-  const selected = select.value;
+  const options = el["action-category-options"];
+  const selected = el["action-category"].value;
   tabs.replaceChildren();
-  select.replaceChildren();
+  options.replaceChildren();
   for (const [category, label] of actionCategoryOrder(actionCategories)) {
     const tab = document.createElement("button");
     tab.type = "button";
@@ -1590,12 +1592,47 @@ function renderActionCategories() {
       el.habits.scrollTop = 0;
     });
     tabs.append(tab);
-    if (category !== "all") select.append(new Option(label, category));
+    if (category === "all") continue;
+    const option = document.createElement("button");
+    option.type = "button";
+    option.value = category;
+    option.textContent = option.title = label;
+    options.append(option);
   }
-  select.value = selected !== "all" && actionCategories.has(selected) ? selected : "other";
+  setActionEditorCategory(selected);
   if (actionFilter !== "all") actionCategoryPage = Math.max(0, actionCategoryPages().findIndex(page => page.some(([id]) => id === actionFilter)));
   updateActionCategoryPage();
 }
+
+function setActionEditorCategory(category) {
+  const selected = category !== "all" && actionCategories.has(category) ? category : "other";
+  el["action-category"].value = selected;
+  el["action-category-current"].textContent = actionCategories.get(selected);
+  for (const option of el["action-category-options"].children) {
+    option.setAttribute("aria-pressed", String(option.value === selected));
+  }
+}
+
+el["action-category-options"].addEventListener("click", event => {
+  const option = event.target.closest("button");
+  if (!option) return;
+  const input = el["action-category"];
+  const changed = input.value !== option.value;
+  setActionEditorCategory(option.value);
+  el["action-category-picker"].open = false;
+  el["action-category-trigger"].focus();
+  if (changed) input.dispatchEvent(new Event("input", { bubbles: true }));
+});
+el["action-category-picker"].addEventListener("keydown", event => {
+  if (event.key !== "Escape" || !event.currentTarget.open) return;
+  event.preventDefault();
+  event.currentTarget.open = false;
+  el["action-category-trigger"].focus();
+});
+el["action-editor"].addEventListener("click", event => {
+  const picker = el["action-category-picker"];
+  if (!picker.contains(event.target)) picker.open = false;
+});
 
 function filterHabits() {
   for (const tab of el["action-categories"].children) {
@@ -1755,7 +1792,8 @@ function openActionEditor(id) {
   el["action-name"].value = habit?.name ?? "";
   el["action-name"].setCustomValidity("");
   el["action-description"].value = habit?.description ?? "";
-  el["action-category"].value = habit ? habitCategory(habit) : actionFilter === "all" ? "other" : actionFilter;
+  el["action-category-picker"].open = false;
+  setActionEditorCategory(habit ? habitCategory(habit) : actionFilter);
   el["action-photo-file"].value = "";
   el["action-photo-status"].textContent = "";
   el["action-repeat"].value = habit ? habitRepeat(habit) : "";
@@ -1772,6 +1810,9 @@ function openActionEditor(id) {
   el["action-reward"].value = actionReward(habit);
   el["action-praise"].value = habit?.praiseScore ?? "";
   updateActionPraiseQuality(habit?.praiseScore);
+  actionPriorityInput.value = habit?.priorityScore ?? "";
+  actionEaseInput.value = habit?.easeScore ?? "";
+  renderActionScores();
   el["action-editor-status"].textContent = "";
   el["delete-action"].hidden = !habit;
   el["create-action"].hidden = Boolean(habit);
@@ -1822,6 +1863,7 @@ function saveHabits(habits, entries = state.entries) {
   renderHabits(actionEditorDay());
   if (state.entries !== previousEntries) renderOrbs();
   updateControls();
+  refreshTimeManagementAction();
   return true;
 }
 
@@ -1960,7 +2002,25 @@ el["toggle-action-edit"].addEventListener("click", () => {
 el["add-action"].addEventListener("click", () => openActionEditor());
 el["open-action-log"].addEventListener("click", () => showJournal());
 const actionPraiseInput = el["action-praise"];
+const actionPriorityInput = el["action-priority-score"];
+const actionEaseInput = el["action-ease-score"];
 const inspirationCompletionInput = el["action-inspiration-completed"];
+
+function actionEditorScores() {
+  return {
+    priorityScore: actionPriorityInput.value ? actionPriorityInput.valueAsNumber : undefined,
+    easeScore: actionEaseInput.value ? actionEaseInput.valueAsNumber : undefined,
+  };
+}
+
+function renderActionScores() {
+  const priority = actionPraiseTier(actionPriorityInput.valueAsNumber);
+  el["action-priority-level"].value = priority < 0 ? "" : `${4 - priority}级`;
+  const score = actionEaseInput.valueAsNumber;
+  el["action-ease-zone"].value = !actionEaseInput.validity.valid || !Number.isInteger(score) ? ""
+    : score >= 90 ? "甜点区" : score >= 80 ? "舒适区" : score >= 60 ? "常规区" : score >= 30 ? "成长区" : "超越区";
+}
+
 inspirationCompletionInput.addEventListener("input", () => {
   if (!editingHabit) return;
   const habit = state.habits.find(item => item.id === editingHabit);
@@ -1992,6 +2052,7 @@ el["action-editor-form"].addEventListener("input", event => {
     renderActionInspirationField(state.habits.find(item => item.id === editingHabit));
   }
   updateActionPraiseQuality(actionPraiseInput.valueAsNumber);
+  renderActionScores();
   const name = el["action-name"].value.trim();
   el["action-name"].setCustomValidity(name ? "" : "请输入行动名称。");
   if (!editingHabit) return;
@@ -2006,6 +2067,11 @@ el["action-editor-form"].addEventListener("input", event => {
   }
   if (!actionPraiseInput.validity.valid) {
     el["action-editor-status"].textContent = "赞美指数请输入 80–100 的整数，或留空。";
+    return;
+  }
+  if (!actionPriorityInput.validity.valid || !actionEaseInput.validity.valid) {
+    el["action-editor-status"].textContent = !actionPriorityInput.validity.valid
+      ? "优先级请输入 80–100 的整数，或留空。" : "轻松值请输入 0–100 的整数，或留空。";
     return;
   }
   const habit = state.habits.find(item => item.id === editingHabit);
@@ -2032,7 +2098,7 @@ el["action-editor-form"].addEventListener("input", event => {
   const weeklyTarget = repeat === "weekly" ? el["action-weekly-target"].valueAsNumber : undefined;
   const praiseScore = actionPraiseInput.value ? actionPraiseInput.valueAsNumber : undefined;
   const inspirationFinishedOn = category === "inspiration" && !onlyOn ? habit.inspirationFinishedOn : undefined;
-  const updated = { ...habit, name, description, category, reward, onlyOn, weeklyTarget, praiseScore, inspirationFinishedOn };
+  const updated = { ...habit, name, description, category, reward, onlyOn, weeklyTarget, praiseScore, inspirationFinishedOn, ...actionEditorScores() };
   const habits = state.habits.map(item => item === habit ? updated : item);
   if (saveHabits(habits)) {
     el["action-editor-status"].textContent = "已保存";
@@ -2074,7 +2140,7 @@ el["action-editor-form"].addEventListener("submit", event => {
   const weeklyTarget = repeat === "weekly" ? el["action-weekly-target"].valueAsNumber : undefined;
   if (category === "food" && editingHabitContext.loadingPhoto) return;
   const photo = category === "food" ? editingHabitContext.photo : undefined;
-  const habit = { id, name, description, category, reward, onlyOn, weeklyTarget, praiseScore, photo };
+  const habit = { id, name, description, category, reward, onlyOn, weeklyTarget, praiseScore, photo, ...actionEditorScores() };
   const entries = [...state.entries];
   if (category === "inspiration" && inspirationCompletionInput.checked) {
     const { day } = editingHabitContext;
@@ -2268,6 +2334,7 @@ function updateControls() {
     }
     control.title = control.disabled ? "已在其它日期完成"
       : entry?.source === "finance-link" ? "已由存钱罐自动完成"
+      : entry?.source === boardTimeSource ? "已根据伊比看板时长自动完成"
       : adventure ? done ? "撤销打卡或追加学习记录" : "填写学习记录并完成"
       : opensRecord ? done ? "查看或修改当天记录" : "填写记录并完成"
       : done ? "取消完成" : weekMet ? "继续记录，本周奖励已结算" : "标记完成";
@@ -3368,6 +3435,10 @@ function toggleActionCompletion(kind, date = todayKey(), status = el["action-sta
     status.textContent = "这项行动由存钱罐的记账记录自动完成。";
     return;
   }
+  if (entry.source === boardTimeSource) {
+    status.textContent = "这项行动已根据伊比看板的记录时长自动完成。";
+    return;
+  }
   const spentByEntry = countSpentEnergyByEntry(spentEnergyIds());
   // Only revoke the weekly reward when removing this mark drops progress below the target.
   const losesWeeklyTarget = habitRepeat(habit) === "weekly" && weeklyDone(habit, date) - 1 < habit.weeklyTarget;
@@ -3448,6 +3519,37 @@ function record(habit, date, status, details, snapshot = state, validateSnapshot
   }
   status.textContent = `已标记完成，${reward} 点生命力可在家门口领取。`;
   return true;
+}
+
+function isTimeManagementAction(habit) {
+  return habit.name.trim() === "时间管理大师" && habitRepeat(habit) === "daily";
+}
+
+function refreshTimeManagementAction() {
+  if (previewAssetUrl) return;
+  const habit = state.habits.find(isTimeManagementAction);
+  if (!habit) return;
+  const date = todayKey();
+  if (state.entries.some(entry => entry.kind === habit.id && entry.date === date && !entry.weekly)) return;
+  const save = activeForestSave();
+  const uid = save.accountUid();
+  if (uid && !save.ready()) return;
+  let tasks;
+  try {
+    tasks = JSON.parse(localStorage.getItem(yibiBoardStorageKey(uid, yibiBoardTasksKey)));
+  } catch {
+    return;
+  }
+  if (!Array.isArray(tasks)) return;
+  const start = new Date(`${date}T00:00`);
+  const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+  if (yibiBoardOccupiedMinutes(tasks, start, end) !== 24 * 60) return;
+  const snapshot = { ...state, entries: [...state.entries] };
+  addActionEntry(habit, date, boardTimeSource, snapshot);
+  if (!saveState(snapshot, save)) return;
+  state = snapshot;
+  refreshActionCompletion(habit, date);
+  if (el.actions.open) el["action-status"].textContent = "伊比看板今日已记录 24 小时，时间管理大师已自动完成。";
 }
 
 function applyFinanceLink({ date, recorded, happy }) {
@@ -5279,14 +5381,16 @@ function refreshSavedForest() {
       if (tree || journalPlot === undefined) updateJournalRecords(tree);
     }
   }
+  refreshTimeManagementAction();
 }
 window.addEventListener("storage", event => {
   forestSave.storageChanged(event.key);
   experimentSave.storageChanged(event.key);
+  if (event.key === yibiBoardStorageKey(activeForestSave().accountUid(), yibiBoardTasksKey)) refreshTimeManagementAction();
 });
 function syncForestSaves() {
-  void forestSave.sync();
-  void experimentSave.sync();
+  void activeForestSave().sync().then(refreshTimeManagementAction);
+  void (inExperiment ? forestSave : experimentSave).sync();
 }
 window.addEventListener("focus", syncForestSaves);
 window.addEventListener("online", syncForestSaves);
@@ -5319,3 +5423,4 @@ if (state.weeklyEnergyReclaimed > 0) {
 }
 cameraTo(875, false);
 syncWorldScene();
+refreshTimeManagementAction();

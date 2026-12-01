@@ -193,7 +193,7 @@ function createForestSaveSync({
     }
   }
 
-  return { key, read, write, connect, sync, storageChanged, resolveConflict, ready: () => Boolean(session?.ready && !session.conflict) };
+  return { key, read, write, connect, sync, storageChanged, resolveConflict, accountUid: () => session?.uid, ready: () => Boolean(session?.ready && !session.conflict) };
 }
 
 if (typeof module === "object") module.exports = { createForestSaveSync };

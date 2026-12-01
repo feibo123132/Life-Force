@@ -1,4 +1,4 @@
-const STORAGE_KEY = "time-efficiency-tasks-v1";
+const STORAGE_KEY = yibiBoardTasksKey;
 const TASK_FORM_DRAFT_STORAGE_KEY = "time-efficiency-task-form-draft-v1";
 const CATEGORY_DEFINITIONS_STORAGE_KEY = "time-efficiency-category-definitions-v1";
 const TASK_CATEGORY_SUBCATEGORY_CONFIG_STORAGE_KEY = "time-efficiency-task-category-subcategory-config-v1";
@@ -13,7 +13,7 @@ const boardStorage = {
 };
 
 function boardStorageKey(key) {
-  return `life-forest-yibi-board:${boardAccount || "guest"}:${key}`;
+  return yibiBoardStorageKey(boardAccount, key);
 }
 const VOICE_EFFECTS_STORAGE_KEY = "time-efficiency-voice-effects-enabled";
 const TRASH_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
@@ -84,6 +84,7 @@ const IMPORTANCE_LEVEL_MAP = {
   level3: "3\u7EA7",
   level4: "4\u7EA7"
 };
+const IMPORTANCE_LEVEL_MIN_SCORES = { level1: 95, level2: 90, level3: 85, level4: 80 };
 const URGENT_LEVEL_MAP = {
   urgent1: "1\u7EA7",
   urgent2: "2\u7EA7",
@@ -99,6 +100,7 @@ const MOOD_MAP = {
   painful: "\uD83D\uDE16 \u75DB\u82E6"
 };
 const DEFAULT_MOOD = "";
+const EASE_ZONES = [[90, "甜点区"], [80, "舒适区"], [60, "常规区"], [30, "成长区"], [0, "超越区"]];
 const PROCESS_MAP = {
   very_smooth: "\uD83D\uDE04 \u975E\u5E38\u987A\u5229",
   fairly_smooth: "\uD83D\uDE42 \u8F83\u4E3A\u987A\u5229",
@@ -356,7 +358,9 @@ const refs = {
   taskName: document.getElementById("task-name"),
   taskPriority: document.getElementById("task-priority"),
   taskImportanceWrapper: document.getElementById("task-importance-wrapper"),
-  taskImportanceLevels: document.querySelectorAll('input[name="task-importance-level"]'),
+  taskImportanceScore: document.getElementById("task-importance-score"),
+  taskImportanceResult: document.getElementById("task-importance-result"),
+  taskImportanceButtons: document.querySelectorAll("[data-importance-level]"),
   taskUrgentWrapper: document.getElementById("task-urgent-wrapper"),
   taskUrgentLevels: document.querySelectorAll('input[name="task-urgent-level"]'),
   switchMood: document.getElementById("switch-mood"),
@@ -365,6 +369,8 @@ const refs = {
   panelProcess: document.getElementById("panel-process"),
   taskMood: document.getElementById("task-mood"),
   taskMoodScore: document.getElementById("task-mood-score"),
+  taskEaseScore: document.getElementById("task-ease-score"),
+  taskEaseZone: document.getElementById("task-ease-zone"),
   taskProcess: document.getElementById("task-process"),
   taskProcessScore: document.getElementById("task-process-score"),
   taskDetail: document.getElementById("task-detail"),
@@ -532,10 +538,13 @@ init();
 
 function init() {
   if (window.parent !== window && new URLSearchParams(location.search).get("view") === "forest") {
-    document.querySelector(".forest-return").addEventListener("click", event => {
-      event.preventDefault();
-      window.parent.postMessage("yibi-board:return", location.origin);
-    });
+    for (const link of document.querySelectorAll("[data-return-to-forest]")) {
+      link.addEventListener("click", event => {
+        event.preventDefault();
+        closeGlobalMenu();
+        window.parent.postMessage("yibi-board:return", location.origin);
+      });
+    }
   }
   state.categoryDefinitions = loadCategoryDefinitions();
   state.taskCategorySubcategoryConfig = loadTaskCategorySubcategoryConfig();
@@ -553,6 +562,14 @@ function init() {
   refs.resetForm.addEventListener("click", resetForm);
   refs.taskDetail.addEventListener("input", updateDetailCount);
   refs.taskPriority.addEventListener("change", handlePriorityChange);
+  refs.taskImportanceScore.addEventListener("input", () => renderImportanceScore());
+  refs.taskEaseScore.addEventListener("input", renderTaskEaseZone);
+  for (const button of refs.taskImportanceButtons) {
+    button.addEventListener("click", () => {
+      refs.taskImportanceScore.value = IMPORTANCE_LEVEL_MIN_SCORES[button.dataset.importanceLevel];
+      refs.taskImportanceScore.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
   bindOptionalTagSwitch();
   bindCategoryManagerEvents();
 
@@ -704,7 +721,6 @@ function init() {
   bindPieInteractions();
   initializeTaskCompletionEffects();
   setSelectedCategoriesToForm([]);
-  setSelectedImportanceLevelToForm(DEFAULT_IMPORTANCE_LEVEL);
   handlePriorityChange();
   bindTaskFormDraftPersistence();
   restoreTaskFormDraft();
@@ -1068,6 +1084,34 @@ async function handleLoginSubmit() {
 }
 
 function bindGlobalMenuEvents() {
+  const themeButton = document.getElementById("menu-theme-btn");
+  const themeOptions = document.getElementById("menu-theme-options");
+  const themeChoices = themeOptions.querySelectorAll("[data-board-theme-choice]");
+  const updateThemeSelection = () => {
+    const active = document.documentElement.dataset.boardTheme || "forest";
+    for (const choice of themeChoices) {
+      choice.setAttribute("aria-checked", String(choice.dataset.boardThemeChoice === active));
+    }
+  };
+  updateThemeSelection();
+  themeButton.addEventListener("click", () => {
+    themeOptions.hidden = !themeOptions.hidden;
+    themeButton.setAttribute("aria-expanded", String(!themeOptions.hidden));
+  });
+  for (const choice of themeChoices) {
+    choice.addEventListener("click", () => {
+      const theme = choice.dataset.boardThemeChoice;
+      document.getElementById("board-forest-theme").disabled = theme === "classic";
+      document.documentElement.dataset.boardTheme = theme;
+      try {
+        localStorage.setItem("life-forest-yibi-board:theme", theme);
+      } catch {
+        // The theme still applies when browser storage is unavailable.
+      }
+      updateThemeSelection();
+    });
+  }
+
   if (authRefs.menuToggleBtn) {
     authRefs.menuToggleBtn.setAttribute("aria-expanded", "false");
   }
@@ -2320,10 +2364,11 @@ function restoreTaskFormDraft() {
   refs.taskId.value = typeof draft.taskId === "string" ? draft.taskId : "";
   refs.taskName.value = typeof draft.name === "string" ? draft.name : "";
   refs.taskPriority.value = PRIORITY_MAP[draft.priority] ? draft.priority : "important_not_urgent";
-  setSelectedImportanceLevelToForm(draft.importanceLevel);
+  setImportanceScoreToForm(draft.importanceScore, draft.importanceLevel);
   setSelectedUrgentLevelToForm(draft.urgentLevel);
   setSelectedMoodToForm(draft.mood);
   setSelectedMoodScoreToForm(draft.moodScore);
+  setTaskEaseScore(draft.easeScore);
   setSelectedProcessToForm(draft.process);
   setSelectedProcessScoreToForm(draft.processScore);
   setOptionalTagMode(draft.optionalTagMode);
@@ -2389,10 +2434,12 @@ function persistTaskFormDraft() {
       taskId: refs.taskId.value || "",
       name: refs.taskName.value || "",
       priority: refs.taskPriority.value,
-      importanceLevel: getSelectedImportanceLevelFromForm(),
+      importanceLevel: refs.taskImportanceScore.dataset.legacyLevel || "",
+      importanceScore: refs.taskImportanceScore.value,
       urgentLevel: getSelectedUrgentLevelFromForm(),
       mood: getSelectedMoodFromForm(),
       moodScore: getSelectedMoodScoreFromForm(),
+      easeScore: refs.taskEaseScore.value,
       process: getSelectedProcessFromForm(),
       processScore: getSelectedProcessScoreFromForm(),
       optionalTagMode: state.optionalTagMode === "process" ? "process" : "mood",
@@ -5191,6 +5238,8 @@ function normalizeTask(input) {
   );
   const status = sanitizeTaskStatus(input.status);
   const priority = PRIORITY_MAP[input.priority] ? input.priority : "important_not_urgent";
+  const importanceScore = priority === "important_not_urgent" ? normalizeImportanceScore(input.importanceScore) : null;
+  const easeScore = normalizeEaseScore(input.easeScore);
   const optionalTagTouched = input.optionalTagTouched === true;
 
   let mood = sanitizeMoodKey(input.mood);
@@ -5240,10 +5289,14 @@ function normalizeTask(input) {
     id: String(input.id || createTaskId()),
     name: String(input.name || "").trim(),
     priority,
-    importanceLevel: priority === "important_not_urgent" ? sanitizeImportanceLevel(input.importanceLevel) : "",
+    importanceLevel: priority === "important_not_urgent"
+      ? importanceLevelForScore(importanceScore) || sanitizeImportanceLevel(input.importanceLevel)
+      : "",
+    ...(importanceScore === null ? {} : { importanceScore }),
     urgentLevel: priority === "important_urgent" ? sanitizeUrgentLevel(input.urgentLevel) : "",
     mood,
     moodScore,
+    ...(easeScore === null ? {} : { easeScore }),
     process,
     processScore,
     optionalTagTouched,
@@ -5345,21 +5398,61 @@ function normalizeMoodScore(value) {
   return rounded;
 }
 
-function getSelectedImportanceLevelFromForm() {
-  let selected = DEFAULT_IMPORTANCE_LEVEL;
-  refs.taskImportanceLevels.forEach((input) => {
-    if (input.checked) {
-      selected = input.value;
-    }
-  });
-  return sanitizeImportanceLevel(selected);
+function normalizeImportanceScore(value) {
+  const score = Number(value);
+  return Number.isInteger(score) && score >= IMPORTANCE_LEVEL_MIN_SCORES.level4 && score <= 100 ? score : null;
 }
 
-function setSelectedImportanceLevelToForm(level) {
-  const selected = sanitizeImportanceLevel(level);
-  refs.taskImportanceLevels.forEach((input) => {
-    input.checked = input.value === selected;
-  });
+function normalizeEaseScore(value) {
+  const score = typeof value === "string" && value.trim() ? Number(value) : value;
+  return Number.isInteger(score) && score >= 0 && score <= 100 ? score : null;
+}
+
+function easeZoneForScore(score) {
+  return score === null ? "" : EASE_ZONES.find(([minimum]) => score >= minimum)[1];
+}
+
+function renderTaskEaseZone() {
+  const input = refs.taskEaseScore;
+  const invalid = !input.validity.valid;
+  input.setAttribute("aria-invalid", String(invalid));
+  refs.taskEaseZone.value = invalid ? "请输入 0–100 的整数" : easeZoneForScore(normalizeEaseScore(input.valueAsNumber));
+}
+
+function setTaskEaseScore(score) {
+  refs.taskEaseScore.value = score ?? "";
+  renderTaskEaseZone();
+}
+
+function importanceLevelForScore(score) {
+  if (score === null) return "";
+  return Object.keys(IMPORTANCE_LEVEL_MIN_SCORES).find(level => score >= IMPORTANCE_LEVEL_MIN_SCORES[level]) || "";
+}
+
+function setImportanceScoreToForm(score, legacyLevel) {
+  refs.taskImportanceScore.value = score ?? "";
+  refs.taskImportanceScore.dataset.legacyLevel = legacyLevel ? sanitizeImportanceLevel(legacyLevel) : "";
+  renderImportanceScore();
+}
+
+function renderImportanceScore(requireScore = false) {
+  const input = refs.taskImportanceScore;
+  const score = normalizeImportanceScore(input.valueAsNumber);
+  const invalid = input.validity.badInput || (score === null && (requireScore || input.value !== ""));
+  input.setAttribute("aria-invalid", String(invalid));
+  const level = importanceLevelForScore(score);
+  const legacyLevel = input.dataset.legacyLevel;
+  const activeLevel = invalid ? "" : level || legacyLevel;
+  for (const button of refs.taskImportanceButtons) {
+    button.setAttribute("aria-pressed", String(button.dataset.importanceLevel === activeLevel));
+  }
+  if (invalid) {
+    refs.taskImportanceResult.textContent = "请输入 80–100 的整数";
+  } else if (level) {
+    refs.taskImportanceResult.textContent = IMPORTANCE_LEVEL_MAP[level];
+  } else {
+    refs.taskImportanceResult.textContent = legacyLevel ? `原等级 ${IMPORTANCE_LEVEL_MAP[legacyLevel]}` : "输入分数后显示等级";
+  }
 }
 
 function getSelectedUrgentLevelFromForm() {
@@ -5480,7 +5573,7 @@ function handlePriorityChange() {
   refs.taskImportanceWrapper.classList.toggle("is-hidden", !showImportanceLevel);
   refs.taskUrgentWrapper.classList.toggle("is-hidden", !showUrgentLevel);
   if (showImportanceLevel) {
-    setSelectedImportanceLevelToForm(getSelectedImportanceLevelFromForm());
+    renderImportanceScore();
   }
   if (showUrgentLevel) {
     setSelectedUrgentLevelToForm(getSelectedUrgentLevelFromForm());
@@ -5491,7 +5584,8 @@ function formatPriorityLabel(task) {
   const base = PRIORITY_MAP[task.priority] || "-";
   if (task.priority === "important_not_urgent") {
     const level = sanitizeImportanceLevel(task.importanceLevel);
-    return `${base} (${IMPORTANCE_LEVEL_MAP[level]})`;
+    const scoreLabel = task.importanceScore == null ? "" : ` · ${task.importanceScore}分`;
+    return `${base} (${IMPORTANCE_LEVEL_MAP[level]}${scoreLabel})`;
   }
   if (task.priority === "important_urgent") {
     const level = sanitizeUrgentLevel(task.urgentLevel);
@@ -5577,6 +5671,8 @@ function applyPriorityVisualStyle(task, priorityPill, card) {
 }
 
 function formatMoodLabel(task) {
+  const easeScore = normalizeEaseScore(task.easeScore);
+  if (easeScore !== null) return `轻松值 ${easeScore} · ${easeZoneForScore(easeScore)}`;
   const moodKey = sanitizeMoodKey(task.mood);
   if (!moodKey) {
     return "";
@@ -5756,10 +5852,12 @@ function applyAutoUrgentEscalation(now = new Date()) {
       || normalizedCurrentLevel !== targetLevel
       || task.autoUrgentEscalation !== true
       || task.importanceLevel
+      || task.importanceScore != null
     ) {
       task.priority = "important_urgent";
       task.urgentLevel = targetLevel;
       task.importanceLevel = "";
+      delete task.importanceScore;
       task.autoUrgentEscalation = true;
       hasChange = true;
     }
@@ -5770,12 +5868,21 @@ function applyAutoUrgentEscalation(now = new Date()) {
 
 function onSubmitTask(event) {
   event.preventDefault();
+  if (!refs.taskEaseScore.validity.valid) {
+    renderTaskEaseZone();
+    refs.taskEaseScore.focus();
+    return;
+  }
 
   const categories = getSelectedCategoriesFromForm();
   const taskSubcategories = getSelectedTaskSubcategoriesFromForm();
   const selectedMood = getSelectedMoodFromForm();
   const selectedProcess = getSelectedProcessFromForm();
   const existingTask = state.tasks.find((item) => item.id === refs.taskId.value);
+  const priority = refs.taskPriority.value;
+  const importanceInput = refs.taskImportanceScore;
+  const importanceScore = priority === "important_not_urgent" ? normalizeImportanceScore(importanceInput.valueAsNumber) : null;
+  const easeScore = normalizeEaseScore(refs.taskEaseScore.valueAsNumber);
   const nextStatus = sanitizeTaskStatus(refs.taskStatus.value);
   const shouldCelebrateCompletion = Boolean(existingTask && existingTask.status !== "done" && nextStatus === "done");
   const rawSessions = getTaskSessionsFromFormRaw();
@@ -5804,11 +5911,13 @@ function onSubmitTask(event) {
   const task = {
     id: refs.taskId.value || createTaskId(),
     name: refs.taskName.value.trim(),
-    priority: refs.taskPriority.value,
-    importanceLevel: refs.taskPriority.value === "important_not_urgent" ? getSelectedImportanceLevelFromForm() : "",
-    urgentLevel: refs.taskPriority.value === "important_urgent" ? getSelectedUrgentLevelFromForm() : "",
+    priority,
+    importanceLevel: importanceLevelForScore(importanceScore),
+    ...(importanceScore === null ? {} : { importanceScore }),
+    urgentLevel: priority === "important_urgent" ? getSelectedUrgentLevelFromForm() : "",
     mood: selectedMood,
     moodScore: selectedMood ? getSelectedMoodScoreFromForm() : "",
+    ...(easeScore === null ? {} : { easeScore }),
     process: selectedProcess,
     processScore: selectedProcess ? getSelectedProcessScoreFromForm() : "",
     optionalTagTouched: Boolean(selectedMood || selectedProcess),
@@ -5841,6 +5950,17 @@ function onSubmitTask(event) {
   if (!task.name) {
     alert("\u8BF7\u8F93\u5165\u4EFB\u52A1\u540D\u79F0\u3002");
     return;
+  }
+
+  if (priority === "important_not_urgent" && importanceScore === null) {
+    const keepLegacyLevel = importanceInput.value === "" && !importanceInput.validity.badInput
+      && existingTask?.priority === "important_not_urgent" && existingTask.importanceScore == null;
+    if (!keepLegacyLevel) {
+      renderImportanceScore(true);
+      importanceInput.focus();
+      return;
+    }
+    task.importanceLevel = sanitizeImportanceLevel(existingTask.importanceLevel);
   }
 
   if (!task.categories.length) {
@@ -5925,10 +6045,11 @@ function resetForm({ preserveDraft = false } = {}) {
   refs.taskId.value = "";
   refs.taskStatus.value = DEFAULT_TASK_STATUS;
   refs.taskPriority.value = "important_not_urgent";
-  setSelectedImportanceLevelToForm(DEFAULT_IMPORTANCE_LEVEL);
+  setImportanceScoreToForm();
   setSelectedUrgentLevelToForm(DEFAULT_URGENT_LEVEL);
   setSelectedMoodToForm(DEFAULT_MOOD);
   setSelectedMoodScoreToForm("");
+  setTaskEaseScore();
   setSelectedProcessToForm(DEFAULT_PROCESS);
   setSelectedProcessScoreToForm("");
   setOptionalTagMode(DEFAULT_OPTIONAL_TAG_MODE);
@@ -7594,10 +7715,11 @@ function fillForm(task) {
   refs.taskId.value = task.id;
   refs.taskName.value = task.name;
   refs.taskPriority.value = task.priority;
-  setSelectedImportanceLevelToForm(task.importanceLevel);
+  setImportanceScoreToForm(task.importanceScore, task.importanceScore == null ? task.importanceLevel : "");
   setSelectedUrgentLevelToForm(task.urgentLevel);
   setSelectedMoodToForm(task.mood);
   setSelectedMoodScoreToForm(task.moodScore);
+  setTaskEaseScore(task.easeScore);
   setSelectedProcessToForm(task.process);
   setSelectedProcessScoreToForm(task.processScore);
   setOptionalTagMode(task.process ? "process" : "mood");
@@ -8944,44 +9066,7 @@ function getOverlapMinutes(startA, endA, startB, endB) {
 }
 
 function getOccupiedMinutesInRange(rangeStart, rangeEnd) {
-  if (
-    !(rangeStart instanceof Date)
-    || !(rangeEnd instanceof Date)
-    || Number.isNaN(rangeStart.getTime())
-    || Number.isNaN(rangeEnd.getTime())
-    || rangeEnd <= rangeStart
-  ) {
-    return 0;
-  }
-
-  const intervals = [];
-  state.tasks.forEach((task) => {
-    if (isTaskInTrash(task)) {
-      return;
-    }
-    iterateTaskOverlapChunks(task, rangeStart, rangeEnd, ({ overlapStart, overlapEnd }) => {
-      intervals.push([overlapStart.getTime(), overlapEnd.getTime()]);
-    });
-  });
-
-  if (!intervals.length) {
-    return 0;
-  }
-
-  intervals.sort((left, right) => left[0] - right[0]);
-  const merged = [intervals[0].slice()];
-  for (let index = 1; index < intervals.length; index += 1) {
-    const [start, end] = intervals[index];
-    const last = merged[merged.length - 1];
-    if (start <= last[1]) {
-      last[1] = Math.max(last[1], end);
-      continue;
-    }
-    merged.push([start, end]);
-  }
-
-  const occupiedMs = merged.reduce((sum, [start, end]) => sum + Math.max(0, end - start), 0);
-  return Math.round(occupiedMs / 60000);
+  return yibiBoardOccupiedMinutes(state.tasks, rangeStart, rangeEnd);
 }
 
 function formatDateTime(value) {

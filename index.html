@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="./ranch.css">
   <link rel="preload" href="./assets/activity-board-art.png" as="image">
   <script src="./save-sync.js" defer></script>
+  <script src="./board-time.js" defer></script>
   <script src="./forest.js" defer></script>
   <script src="./today-notes.js" defer></script>
   <script src="./experiment-dog.js" defer></script>
@@ -746,8 +747,12 @@
       <textarea id="action-description" maxlength="140" rows="5"></textarea>
       <div class="action-field-row">
         <div>
-          <label for="action-category">行动分类</label>
-          <select id="action-category" name="category"></select>
+          <span id="action-category-label">行动分类</span>
+          <input id="action-category" name="category" type="hidden" value="other">
+          <details id="action-category-picker">
+            <summary id="action-category-trigger" aria-labelledby="action-category-label action-category-current" aria-controls="action-category-options"><span id="action-category-current">其它</span></summary>
+            <div id="action-category-options" role="group" aria-labelledby="action-category-label"></div>
+          </details>
         </div>
         <div>
           <label for="action-repeat">重复频率</label>
@@ -795,6 +800,22 @@
             <output id="action-praise-quality" for="action-praise"></output>
           </div>
           <input id="action-praise" type="number" inputmode="numeric" min="80" max="100" step="1" placeholder="80–100">
+        </div>
+      </div>
+      <div class="action-field-row action-score-row">
+        <div>
+          <label for="action-priority-score">优先级（选填）</label>
+          <div class="action-score-field">
+            <input id="action-priority-score" type="number" inputmode="numeric" min="80" max="100" step="1" placeholder="80–100" aria-describedby="action-priority-level">
+            <output id="action-priority-level" for="action-priority-score"></output>
+          </div>
+        </div>
+        <div>
+          <label for="action-ease-score">轻松值（选填）</label>
+          <div class="action-score-field">
+            <input id="action-ease-score" type="number" inputmode="numeric" min="0" max="100" step="1" placeholder="0–100" aria-describedby="action-ease-zone">
+            <output id="action-ease-zone" for="action-ease-score"></output>
+          </div>
         </div>
       </div>
       <div class="action-editor-buttons">

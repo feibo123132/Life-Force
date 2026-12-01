@@ -126,7 +126,6 @@ button.secondary {
 button.danger { background: linear-gradient(#aa5140, #8c362b); }
 button.column-add { background: #fff8e2; border-style: dashed; }
 button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid #3c6820; outline-offset: 3px; }
-[hidden] { display: none !important; }
 
 #menu-toggle-btn {
   background: linear-gradient(#8bc037, #45791a);
@@ -137,7 +136,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px soli
   text-shadow: 0 1px #315216;
 }
 .menu-dropdown { background: #fff7df; border-color: #c08e4e; }
-.board-sync-status { margin: 4px 0 0; color: #56643b; font-size: .76rem; }
+.menu-theme-options .menu-nav-row[aria-checked="true"] { background: #edeecc; border-color: #a6a85f; }
 .login-page {
   background: linear-gradient(#304e2a85, #303e20cc), url("../assets/peach-valley.webp") center / cover;
 }
@@ -157,7 +156,6 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px soli
   .app-header .board-title-sign { max-width: 290px; }
   .panel { padding: 9px; border-radius: 16px; }
   .app:not(#main-app) > .app-header { padding-right: 93px; }
-  .timeline { grid-template-columns: repeat(12, minmax(0, 1fr)); }
   .slot { height: 25px; }
   .slot[data-label]::after { display: block; font-size: .59rem; line-height: 23px; }
 }

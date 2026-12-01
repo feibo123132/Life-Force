@@ -135,8 +135,11 @@
       byId("account-finance-status").textContent = "";
     }
     if (active) {
-      void forestSave.sync().then(refreshFinanceLink);
-      void experimentSave.sync();
+      void forestSave.sync().then(() => {
+        refreshTimeManagementAction();
+        return refreshFinanceLink();
+      });
+      void experimentSave.sync().then(() => { if (inExperiment) refreshTimeManagementAction(); });
     }
     return active;
   }

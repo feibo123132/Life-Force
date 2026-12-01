@@ -3,7 +3,7 @@ import { extname } from "node:path";
 
 const project = new URL("../", import.meta.url);
 const read = (path, encoding) => readFile(new URL(path, project), encoding);
-const scriptNames = ["save-sync.js", "forest.js", "today-notes.js", "experiment-dog.js", "ranch.js"];
+const scriptNames = ["save-sync.js", "board-time.js", "forest.js", "today-notes.js", "experiment-dog.js", "ranch.js"];
 const [template, forestCss, ranchCss, ...scripts] = await Promise.all(
   ["index.html", "forest.css", "ranch.css", ...scriptNames].map(path => read(path, "utf8")),
 );
