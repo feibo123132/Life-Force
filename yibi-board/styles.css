@@ -1083,6 +1083,16 @@ button.danger {
   flex-wrap: wrap;
 }
 
+.board-head-tools { align-items: center; flex-wrap: nowrap; margin-inline-start: auto; gap: clamp(6px, 2vw, 10px); }
+#board-complete-doing { white-space: nowrap; }
+#board-complete-doing:disabled { cursor: default; opacity: 0.5; filter: none; }
+.board-completion-status { margin: 6px 0; color: var(--ink-soft); font-size: 0.875rem; }
+.board-completion-status:empty { margin: 0; }
+@media (max-width: 360px) {
+  #board-complete-doing { padding-inline: 8px; }
+  #board-date { width: 136px; }
+}
+
 .view-switch {
   display: inline-flex;
   border: 1px solid rgba(157, 115, 75, 0.34);

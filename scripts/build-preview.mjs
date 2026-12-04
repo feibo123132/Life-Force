@@ -9,7 +9,7 @@ const [template, forestCss, ranchCss, ...scripts] = await Promise.all(
 );
 
 const html = template
-  .replace("<title>生命森林</title>", "<title>生命森林 · 离线试玩版</title>")
+  .replace("</title>", " · 离线试玩版</title>")
   .replace(/^[ \t]*<link rel="stylesheet"[^>]*>\r?\n/gm, "")
   .replace(/^[ \t]*<script src="\.\/[^"<>]+" defer><\/script>\r?\n/gm, "")
   .replace(/<button\b[^>]*\bid="open-account"[^>]*>[\s\S]*?<\/button>/, "")

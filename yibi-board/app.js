@@ -447,6 +447,8 @@ const refs = {
   modeMonthBtn: document.getElementById("mode-month"),
   modeQuarterBtn: document.getElementById("mode-quarter"),
   boardDate: document.getElementById("board-date"),
+  boardCompleteDoing: document.getElementById("board-complete-doing"),
+  boardCompletionStatus: document.getElementById("board-completion-status"),
   summaryUsed: document.getElementById("summary-used"),
   summaryFree: document.getElementById("summary-free"),
   weekWrapper: document.getElementById("week-wrapper"),
@@ -606,8 +608,10 @@ function init() {
   }
   refs.boardDate.addEventListener("input", () => {
     state.boardDate = refs.boardDate.value;
+    refs.boardCompletionStatus.textContent = "";
     renderBoard();
   });
+  refs.boardCompleteDoing.addEventListener("click", completeDoingTasks);
   if (refs.taskCategoryDate) {
     refs.taskCategoryDate.addEventListener("input", () => {
       const nextDate = normalizeDateInputValue(refs.taskCategoryDate.value);
@@ -2281,14 +2285,18 @@ function createTaskSessionRow(session = {}) {
 
   const startInput = row.querySelector(".task-session-start");
   const endInput = row.querySelector(".task-session-end");
+  const updateManualTiming = () => {
+    startInput?.removeAttribute("data-suggested-date");
+    updateDurationPreview();
+  };
 
   if (startInput) {
     startInput.value = normalizeDateTimeInput(session.startAt || "");
-    startInput.addEventListener("input", updateDurationPreview);
+    startInput.addEventListener("input", updateManualTiming);
   }
   if (endInput) {
     endInput.value = normalizeDateTimeInput(session.endAt || "");
-    endInput.addEventListener("input", updateDurationPreview);
+    endInput.addEventListener("input", updateManualTiming);
   }
   bindDateTimePickerInteractions([startInput, endInput]);
 
@@ -2352,7 +2360,25 @@ function initTaskSessionForm() {
   }
   if (!getTaskSessionRows().length) {
     createTaskSessionRow();
+    suggestTaskStart(toDateInputValue(new Date()));
   }
+}
+
+function suggestTaskStart(dateValue) {
+  const startInput = refs.taskSessionList?.querySelector(".task-session-start");
+  const day = dateValue ?? startInput?.dataset.suggestedDate;
+  if (!startInput || !day || refs.taskId.value) return;
+
+  const dayPrefix = `${day}T`;
+  let latestEnd = "";
+  for (const task of state.tasks) {
+    if (isTaskInTrash(task)) continue;
+    for (const { endAt } of getTaskSessions(task)) {
+      if (endAt.startsWith(dayPrefix) && endAt > latestEnd) latestEnd = endAt;
+    }
+  }
+  startInput.dataset.suggestedDate = day;
+  startInput.value = latestEnd;
 }
 
 function restoreTaskFormDraft() {
@@ -2379,6 +2405,10 @@ function restoreTaskFormDraft() {
     ? draft.sessions
     : [{ startAt: draft.startAt || "", endAt: draft.endAt || "" }];
   setTaskSessionsToForm(draftSessions);
+  if (!refs.taskId.value && !draftSessions.some((session) => session?.endAt)) {
+    const defaultDate = draftSessions.some((session) => session?.startAt) ? "" : toDateInputValue(new Date());
+    suggestTaskStart(draft.suggestedStartDate ?? defaultDate);
+  }
 
   const draftCategories = Array.isArray(draft.categories) ? draft.categories : [];
   setSelectedCategoriesToForm(draftCategories);
@@ -2445,6 +2475,7 @@ function persistTaskFormDraft() {
       optionalTagMode: state.optionalTagMode === "process" ? "process" : "mood",
       detail: refs.taskDetail.value || "",
       sessions,
+      suggestedStartDate: refs.taskSessionList.querySelector(".task-session-start")?.dataset.suggestedDate || "",
       startAt: firstSession.startAt,
       endAt: lastSession.endAt,
       categories,
@@ -6036,11 +6067,11 @@ function onSubmitTask(event) {
   if (refs.taskCategoryPicker) {
     refs.taskCategoryPicker.open = false;
   }
-  resetForm();
+  resetForm({ suggestedStartDate: task.endAt.slice(0, 10) });
   renderAll();
 }
 
-function resetForm({ preserveDraft = false } = {}) {
+function resetForm({ preserveDraft = false, suggestedStartDate = toDateInputValue(new Date()) } = {}) {
   refs.form.reset();
   refs.taskId.value = "";
   refs.taskStatus.value = DEFAULT_TASK_STATUS;
@@ -6062,6 +6093,7 @@ function resetForm({ preserveDraft = false } = {}) {
   setSelectedCategoriesToForm([]);
   handlePriorityChange();
   setTaskSessionsToForm([]);
+  suggestTaskStart(suggestedStartDate);
   if (refs.taskCategoryPicker) {
     refs.taskCategoryPicker.open = false;
   }
@@ -6088,6 +6120,7 @@ function renderAll() {
   if (hasEscalationChange) {
     saveTasks();
   }
+  suggestTaskStart();
   renderBoard();
   renderAllocationOverview();
   renderBedtimeReview();
@@ -7467,6 +7500,29 @@ function renderBoard() {
   refs.countTodo.textContent = String(statusCount.todo);
   refs.countDoing.textContent = String(statusCount.doing);
   refs.countDone.textContent = String(statusCount.done);
+  refs.boardCompleteDoing.disabled = statusCount.doing === 0;
+}
+
+function completeDoingTasks() {
+  let completed = 0;
+  let editingCompletedTask = false;
+  const tasks = state.tasks.map((task) => {
+    if (task.status !== "doing" || !shouldShowTaskOnBoard(task, state.boardDate)) return task;
+    completed += 1;
+    if (task.id === refs.taskId.value) editingCompletedTask = true;
+    return { ...task, status: "done" };
+  });
+  if (!completed) return;
+
+  state.tasks = tasks;
+  saveTasks();
+  if (editingCompletedTask && refs.taskStatus.value === "doing") {
+    refs.taskStatus.value = "done";
+    persistTaskFormDraft();
+  }
+  renderAll();
+  refs.boardCompletionStatus.textContent = `已完成 ${completed} 项任务。`;
+  triggerTaskCompletionCelebration();
 }
 
 function renderTimeGroupsByStatus(column, status, groupedTasks) {
@@ -7618,11 +7674,14 @@ function quickCreateTask(status) {
     return;
   }
 
-  const hasAnySessionValue = getTaskSessionsFromFormRaw().some((session) => session.startAt || session.endAt);
-  if (!hasAnySessionValue) {
+  if (!endInput.value && (!startInput.value || startInput.dataset.suggestedDate)) {
     const baseDate = refs.boardDate.value || state.boardDate || toDateInputValue(new Date());
-    startInput.value = `${baseDate}T09:00`;
-    endInput.value = `${baseDate}T09:30`;
+    suggestTaskStart(baseDate);
+    if (!startInput.value) {
+      startInput.value = `${baseDate}T09:00`;
+      endInput.value = `${baseDate}T09:30`;
+      startInput.removeAttribute("data-suggested-date");
+    }
   }
 
   updateDurationPreview();

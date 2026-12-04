@@ -29,7 +29,7 @@ function makeCloud() {
     compareAndSet: async (key, base, next, scope) => {
       const records = collections[scope];
       if ((records.get(key)?.revision ?? 0) !== base) return false;
-      records.set(key, next);
+      records.set(key, { ...records.get(key), ...next });
       return true;
     },
   });
@@ -246,4 +246,129 @@ test("offline experiment edits conflict safely with changes from another device"
   await phone.sync();
   assert.equal(experimentRecords.get("owner").snapshot.player.name, "离线更改");
   assert.equal(JSON.parse(storage.getItem(phone.key() + ":backup")).snapshot.player.name, "桌面更改");
+});
+
+test("one exchange atomically deducts 100 gold and issues a single voucher through concurrent requests", async () => {
+  const { handle, records } = makeCloud();
+  const save = { ...snapshot("庄园"), player: { gold: 100 } };
+  await handle("owner")({ expectedUid: "owner", revision: 0, writeId: "initial", snapshot: save });
+  const request = (id, revision = 1, amountYuan) => handle("owner")({ expectedUid: "owner", voucherExchange: { id, revision, amountYuan } });
+  const results = await Promise.all([request("first"), request("second")]);
+  assert.equal(results.filter(result => result.ok).length, 1);
+  const record = records.get("owner");
+  assert.equal(record.snapshot.player.gold, 0);
+  assert.equal(record.snapshot.voucherGoldSpent, 100);
+  assert.equal(record.forestVouchers.length, 1);
+  assert.equal(record.forestVouchers[0].amountCents, 100);
+  const issuedId = record.forestVouchers[0].id.split(":").at(-1);
+  assert.deepEqual(await request(issuedId), { ok: true, amountYuan: 1 });
+  assert.deepEqual(await request(issuedId, 2, 50), { ok: true, amountYuan: 1 });
+  assert.equal((await request("third", 2)).code, "INSUFFICIENT_GOLD");
+  assert.equal((await handle("another")({ expectedUid: "owner", listForestVouchers: true })).code, "LOGIN_REQUIRED");
+  assert.deepEqual((await handle("another")({ expectedUid: "another", listForestVouchers: true })).vouchers, []);
+  assert.equal((await handle("owner")({ expectedUid: "owner", experiment: {}, listForestVouchers: true })).code, "INVALID_SAVE");
+  assert.equal((await handle("owner")({ expectedUid: "owner", revision: 2, writeId: "stale", snapshot: save })).code, "CONFLICT");
+  assert.deepEqual(records.get("owner"), record);
+});
+
+test("all six voucher denominations charge 100 gold per yuan and appear in the linked backpack", async () => {
+  const { handle, records } = makeCloud();
+  const save = { ...snapshot("庄园"), player: { gold: 8800 } };
+  await handle("owner")({ expectedUid: "owner", revision: 0, writeId: "initial", snapshot: save });
+  const request = (amountYuan, revision) => handle("owner")({
+    expectedUid: "owner", voucherExchange: { id: `voucher-${amountYuan}`, revision, amountYuan },
+  });
+  assert.equal((await request(3, 1)).code, "INVALID_VOUCHER");
+  const amounts = [1, 2, 5, 10, 20, 50];
+  let remaining = save.player.gold;
+  for (const [index, amountYuan] of amounts.entries()) {
+    assert.deepEqual(await request(amountYuan, index + 1), { ok: true, amountYuan });
+    remaining -= amountYuan * 100;
+    assert.equal(records.get("owner").snapshot.player.gold, remaining);
+  }
+  const { vouchers } = await handle("owner")({ expectedUid: "owner", listForestVouchers: true });
+  assert.deepEqual(vouchers.map(voucher => voucher.amountCents), [100, 200, 500, 1000, 2000, 5000]);
+});
+
+test("batch redemption charges once and issues separate vouchers, with no partial exchange", async () => {
+  const { handle, records } = makeCloud();
+  const request = handle("owner");
+  const save = { ...snapshot("庄园"), player: { gold: 1100 } };
+  await request({ expectedUid: "owner", revision: 0, writeId: "initial", snapshot: save });
+  const exchange = (id, quantity, revision = 1) => request({
+    expectedUid: "owner", voucherBatchExchange: { id, revision, amountYuan: 5, quantity },
+  });
+
+  for (const quantity of [undefined, 0, 1.5, Number.MAX_SAFE_INTEGER]) {
+    assert.equal((await exchange("invalid", quantity)).code, "INVALID_VOUCHER");
+  }
+  assert.equal((await exchange("over-budget", 3)).code, "INSUFFICIENT_GOLD");
+  assert.equal(records.get("owner").snapshot.player.gold, 1100);
+  assert.equal(records.get("owner").forestVouchers, undefined);
+
+  const results = await Promise.all([exchange("first", 2), exchange("second", 2)]);
+  const winner = results[0].ok ? "first" : "second";
+  assert.equal(results.filter(result => result.ok).length, 1);
+  assert.deepEqual(await exchange(winner, 3, 2), { ok: true, amountYuan: 5, quantity: 2 });
+  const record = records.get("owner");
+  assert.equal(record.snapshot.player.gold, 100);
+  assert.equal(record.snapshot.voucherGoldSpent, 1000);
+  const { vouchers } = await request({ expectedUid: "owner", listForestVouchers: true });
+  assert.deepEqual(vouchers.map(voucher => voucher.amountCents), [500, 500]);
+  assert.equal(new Set(vouchers.map(voucher => voucher.id)).size, 2);
+});
+
+test("retrying a batch after a lost response preserves its denomination and quantity", async () => {
+  const { handle, records } = makeCloud();
+  const { sync: desktop, storage } = makeClient();
+  desktop.connect("owner", async request => {
+    const result = await handle("owner")(request);
+    if (request.voucherBatchExchange) throw new Error("response was lost");
+    return result;
+  });
+  desktop.write({ ...snapshot("庄园"), player: { gold: 650 } });
+  await desktop.sync();
+  assert.equal((await desktop.redeemForestVoucher(2, 3)).code, "SAVE_UNAVAILABLE");
+
+  const { sync: afterReload } = makeClient(storage);
+  afterReload.connect("owner", handle("owner"));
+  const pending = { ok: false, code: "VOUCHER_PENDING", amountYuan: 2, quantity: 3 };
+  assert.deepEqual(await afterReload.redeemForestVoucher(2, 2), pending);
+  assert.deepEqual(await afterReload.redeemForestVoucher(1, 3), pending);
+  assert.deepEqual(await afterReload.redeemForestVoucher(2, 3), { ok: true, amountYuan: 2, quantity: 3 });
+  assert.equal(afterReload.read().player.gold, 50);
+  assert.equal(records.get("owner").forestVouchers.length, 3);
+});
+
+test("a lost exchange response can be retried after reload and conflicts keep the original gold deduction", async () => {
+  const { handle, records } = makeCloud();
+  const { sync: desktop, storage } = makeClient();
+  const { sync: offlineDevice } = makeClient();
+  desktop.connect("owner", async request => {
+    const result = await handle("owner")(request);
+    if (request.voucherExchange) throw new Error("response was lost");
+    return result;
+  });
+  const original = { ...snapshot("庄园"), player: { gold: 230 } };
+  desktop.write(original);
+  await desktop.sync();
+  offlineDevice.connect("owner", handle("owner"));
+  await offlineDevice.sync();
+  offlineDevice.write({ ...original, player: { gold: 235 }, note: "离线改动" });
+  assert.equal((await desktop.redeemForestVoucher()).code, "SAVE_UNAVAILABLE");
+  const { sync: afterReload } = makeClient(storage);
+  afterReload.connect("owner", handle("owner"));
+  assert.deepEqual(await afterReload.redeemForestVoucher(2), { ok: false, code: "VOUCHER_PENDING", amountYuan: 1 });
+  // The first released client stored the pending request as a plain ID.
+  const pendingKey = `${afterReload.key()}:voucher-exchange`;
+  storage.setItem(pendingKey, JSON.parse(storage.getItem(pendingKey)).id);
+  assert.deepEqual(await afterReload.redeemForestVoucher(), { ok: true, amountYuan: 1 });
+  assert.equal(afterReload.read().player.gold, 130);
+  await offlineDevice.sync();
+  offlineDevice.resolveConflict("local");
+  await offlineDevice.sync();
+  const record = records.get("owner");
+  assert.equal(record.snapshot.player.gold, 135);
+  assert.equal(record.snapshot.note, "离线改动");
+  assert.equal(record.forestVouchers.length, 1);
 });

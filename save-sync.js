@@ -87,7 +87,7 @@ function createForestSaveSync({
       onChange();
       if (!session) return;
       const current = JSON.parse(seen);
-      if (session.conflict && current?.revision >= session.conflict.revision) session.conflict = undefined;
+      if (session.conflict && current?.revision >= session.conflict.revision && !current.writeId) session.conflict = undefined;
       if (current?.snapshot) session.ready = true;
       queueSync();
     } catch {
@@ -128,7 +128,7 @@ function createForestSaveSync({
         revision: response.revision, snapshot: latest.snapshot,
         ...(!unchanged ? { writeId: latest.writeId } : {}),
       });
-    } else if (response.revision > revision) {
+    } else if (response.revision > revision || response.code === "CONFLICT") {
       if (!Array.isArray(response.snapshot?.entries) || !Array.isArray(response.snapshot.trees)) {
         throw new Error("Invalid cloud snapshot");
       }
@@ -142,7 +142,9 @@ function createForestSaveSync({
       onChange();
     }
 
-    if (JSON.parse(seen)?.writeId) {
+    if (currentSession.conflict) {
+      onStatus("conflict");
+    } else if (JSON.parse(seen)?.writeId) {
       onStatus("pending");
       queueSync();
     } else {
@@ -165,13 +167,47 @@ function createForestSaveSync({
     return current.inFlight;
   }
 
+  async function redeemForestVoucher(amountYuan = 1, quantity = 1) {
+    const current = session;
+    if (!current) return { ok: false, code: "LOGIN_REQUIRED" };
+    if (!online()) return { ok: false, code: "OFFLINE" };
+    if (!Number.isSafeInteger(quantity) || quantity < 1) return { ok: false, code: "INVALID_VOUCHER" };
+    await sync();
+    if (session !== current) return { ok: false, code: "LOGIN_REQUIRED" };
+    try {
+      const local = JSON.parse(storage.getItem(current.key));
+      if (!current.ready || current.conflict || local?.writeId || !local?.revision) return { ok: false, code: "VOUCHER_RETRY" };
+      const pendingKey = `${current.key}:voucher-exchange`;
+      const saved = storage.getItem(pendingKey);
+      const pending = saved?.startsWith("{") ? JSON.parse(saved) : saved ? { id: saved, amountYuan: 1 } : undefined;
+      if (pending && (pending.amountYuan !== amountYuan || (pending.quantity ?? 1) !== quantity)) {
+        return { ok: false, code: "VOUCHER_PENDING", amountYuan: pending.amountYuan,
+          ...(pending.quantity === undefined ? {} : { quantity: pending.quantity }) };
+      }
+      const id = pending?.id || crypto.randomUUID();
+      const exchange = { id, amountYuan, ...(quantity > 1 ? { quantity } : {}) };
+      const attempt = JSON.stringify(exchange);
+      storage.setItem(pendingKey, attempt);
+      // Older functions reject the batch request instead of charging for a single voucher.
+      const exchangeField = quantity > 1 ? "voucherBatchExchange" : "voucherExchange";
+      const result = await current.request({ expectedUid: current.uid, [exchangeField]: { ...exchange, revision: local.revision } });
+      if (result?.ok || ["INSUFFICIENT_GOLD", "TOO_LARGE", "INVALID_VOUCHER", "INVALID_SAVE"].includes(result?.code)) {
+        if (storage.getItem(pendingKey) === attempt) storage.setItem(pendingKey, "");
+      }
+      if (session === current) await sync();
+      return result ?? { ok: false, code: "SAVE_UNAVAILABLE" };
+    } catch {
+      return { ok: false, code: "SAVE_UNAVAILABLE" };
+    }
+  }
+
   function resolveConflict(choice) {
     const cloud = session?.conflict;
     if (!cloud) return;
     try {
       const raw = storage.getItem(key());
       const local = JSON.parse(raw);
-      if (raw !== seen || !local?.writeId || local.revision >= cloud.revision) {
+      if (raw !== seen || !local?.writeId || local.revision > cloud.revision) {
         onChange();
         return queueSync();
       }
@@ -180,8 +216,20 @@ function createForestSaveSync({
         save({ revision: cloud.revision, snapshot: cloud.snapshot });
         onChange();
       } else if (choice === "local") {
+        let snapshot = local.snapshot;
+        // Preserve coin deductions that happened on another device after this local save.
+        const spent = (cloud.snapshot.voucherGoldSpent ?? 0) - (snapshot.voucherGoldSpent ?? 0);
+        if (spent !== 0) {
+          if (spent < 0 || !Number.isSafeInteger(snapshot.player?.gold) || snapshot.player.gold < spent) {
+            onStatus("conflict-voucher");
+            return;
+          }
+          snapshot = { ...snapshot, voucherGoldSpent: cloud.snapshot.voucherGoldSpent,
+            player: { ...snapshot.player, gold: snapshot.player.gold - spent } };
+        }
         storage.setItem(key() + ":backup", JSON.stringify({ revision: cloud.revision, snapshot: cloud.snapshot }));
-        save({ ...local, revision: cloud.revision, writeId: crypto.randomUUID() });
+        save({ ...local, snapshot, revision: cloud.revision, writeId: crypto.randomUUID() });
+        if (spent !== 0) onChange();
       } else {
         return;
       }
@@ -193,7 +241,8 @@ function createForestSaveSync({
     }
   }
 
-  return { key, read, write, connect, sync, storageChanged, resolveConflict, accountUid: () => session?.uid, ready: () => Boolean(session?.ready && !session.conflict) };
+  return { key, read, write, connect, sync, storageChanged, resolveConflict, redeemForestVoucher,
+    accountUid: () => session?.uid, ready: () => Boolean(session?.ready && !session.conflict) };
 }
 
 if (typeof module === "object") module.exports = { createForestSaveSync };

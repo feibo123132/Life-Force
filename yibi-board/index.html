@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>伊比看板 · 生命森林</title>
+  <title>伊比看板</title>
   <link rel="icon" type="image/webp" href="../assets/daily-actions.webp">
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="forest-theme.css" id="board-forest-theme">
@@ -140,7 +140,7 @@
   <main id="main-app" class="app">
     <header class="app-header board-masthead">
       <a class="forest-return" data-return-to-forest href="../#farm">‹ 伊比庄园</a>
-      <h1 class="board-title-sign"><span class="forest-only">伊比看板</span><span class="classic-only">伊比任务看板</span></h1>
+      <h1 class="board-title-sign">伊比看板</h1>
       <p class="classic-only">按时间记录任务，清晰看到每天每一段时间都在做什么。</p>
     </header>
 
@@ -333,8 +333,12 @@
     <section class="panel" id="task-board">
       <div class="panel-head">
         <h2>任务看板</h2>
-        <label><input id="board-date" type="date" aria-label="查看日期"></label>
+        <div class="head-tools board-head-tools">
+          <button type="button" id="board-complete-doing" disabled>一键完成</button>
+          <label><input id="board-date" type="date" aria-label="查看日期"></label>
+        </div>
       </div>
+      <p id="board-completion-status" class="board-completion-status" role="status"></p>
 
       <div class="board">
         <div class="column">

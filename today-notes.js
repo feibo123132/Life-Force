@@ -20,6 +20,7 @@
   const drafts = new Map();
   let owner = "", pageId = "", pendingDelete = "", matchIndex = 0;
   let writing, activeEditor = editor, savedRange;
+  let composing = false, refreshPending = false;
   const clock = iso => new Date(iso).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
   const label = page => `${new Date(page.createdAt).toLocaleDateString("zh-CN", { month: "long", day: "numeric" })} ${clock(page.createdAt)}`;
   const pageName = value => typeof value === "string" ? value.trim().slice(0, pageTitle.maxLength) : "";
@@ -111,6 +112,37 @@
     if (!html || editorText(target) !== value) target.textContent = value;
     target.toggleAttribute("data-empty", !value);
   }
+  function renderUpdatedEditor(pane) {
+    const { editor: target } = pane;
+    const scrollTop = target.scrollTop;
+    const selection = getSelection();
+    const keepSelection = document.activeElement === target &&
+      target.contains(selection.anchorNode) && target.contains(selection.focusNode);
+    const offsetOf = (node, offset) => {
+      const prefix = new Range();
+      prefix.selectNodeContents(target);
+      prefix.setEnd(node, offset);
+      return prefix.toString().length;
+    };
+    const anchor = keepSelection ? offsetOf(selection.anchorNode, selection.anchorOffset) : 0;
+    const focus = keepSelection ? offsetOf(selection.focusNode, selection.focusOffset) : 0;
+
+    renderEditor(pane);
+    if (activeEditor === target) savedRange = undefined;
+    if (keepSelection) {
+      const pointAt = offset => {
+        const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (offset <= node.length) return [node, offset];
+          offset -= node.length;
+        }
+        return [target, target.childNodes.length];
+      };
+      selection.setBaseAndExtent(...pointAt(anchor), ...pointAt(focus));
+      rememberSelection();
+    }
+    target.scrollTop = scrollTop;
+  }
   function renderLayout() {
     layout.value = columns.dataset.layout = writing.layout;
     const showBoth = writing.layout === "split" || Boolean(writing.rightContent || writing.rightTitle);
@@ -128,8 +160,7 @@
     if (!writing || !dialog.open) return;
     const value = editorText(target);
     if (textCount() - writing[textKey].length + value.length > limit) {
-      renderEditor(pane);
-      savedRange = undefined;
+      renderUpdatedEditor(pane);
     } else {
       const styled = target.querySelector("b, strong, i, em, u, font, [style]");
       edit({ [textKey]: value, [htmlKey]: value && styled ? cleanMarkup(target.innerHTML).innerHTML : "" });
@@ -252,10 +283,11 @@
     byId("notes-remaining").textContent = `${limit - count <= 500 ? "只剩" : "还能写"} ${limit - count} 字`;
     updateSearch();
   }
-  function renderPage() {
+  function renderPage({ refresh = false } = {}) {
     const { activePageId, pages } = notes();
-    const page = pages.find(item => item.id === activePageId);
+    const page = (refresh && pages.find(item => item.id === pageId)) || pages.find(item => item.id === activePageId);
     if (!page) return;
+    const previous = refresh && page.id === pageId ? writing : undefined;
     pageId = page.id;
     const data = { ...page, ...drafts.get(draftKey()) };
     const content = data.content.slice(0, limit);
@@ -267,25 +299,33 @@
       rightTitle: typeof data.rightTitle === "string" ? data.rightTitle.slice(0, 40) : "",
       layout: data.layout === "split" ? "split" : "single",
     };
-    pageTitle.value = writing.title;
-    activeEditor = editor;
-    savedRange = undefined;
+    if (!previous || previous.title !== writing.title) pageTitle.value = writing.title;
+    if (!previous) {
+      activeEditor = editor;
+      savedRange = undefined;
+      matchIndex = 0;
+    }
     renderLayout();
     for (const pane of panes) {
-      renderEditor(pane);
-      pane.title.value = writing[pane.titleKey];
+      if (!previous) {
+        renderEditor(pane);
+      } else if (previous[pane.textKey] !== writing[pane.textKey] || previous[pane.htmlKey] !== writing[pane.htmlKey]) {
+        renderUpdatedEditor(pane);
+      }
+      if (!previous || previous[pane.titleKey] !== writing[pane.titleKey]) pane.title.value = writing[pane.titleKey];
     }
     byId("notes-date").textContent = label(page);
     byId("notes-date").dateTime = page.createdAt;
-    matchIndex = 0;
     updateCounts();
     updateBold();
     renderHistory();
-    try {
-      editor.scrollTop = Number(localStorage.getItem(scrollKey())) || 0;
-      rightEditor.scrollTop = Number(localStorage.getItem(scrollKey() + ":right")) || 0;
-    } catch {
-      editor.scrollTop = rightEditor.scrollTop = 0;
+    if (!previous) {
+      try {
+        editor.scrollTop = Number(localStorage.getItem(scrollKey())) || 0;
+        rightEditor.scrollTop = Number(localStorage.getItem(scrollKey() + ":right")) || 0;
+      } catch {
+        editor.scrollTop = rightEditor.scrollTop = 0;
+      }
     }
     if (drafts.has(draftKey())) saveDraft();
   }
@@ -312,6 +352,7 @@
   byId("notes-close").addEventListener("click", () => { saveDraft(); rememberScroll(); dialog.close(); });
   dialog.addEventListener("close", () => {
     if (dialog.open) return;
+    composing = refreshPending = false;
     pendingDelete = "";
     globalThis.CSS?.highlights?.delete("forest-notes-found");
     globalThis.CSS?.highlights?.delete("forest-notes-current");
@@ -372,7 +413,15 @@
     target.addEventListener("input", event => {
       if (!event.isComposing) saveEditor(pane);
     });
-    target.addEventListener("compositionend", () => saveEditor(pane));
+    target.addEventListener("compositionstart", () => { composing = true; });
+    target.addEventListener("compositionend", () => {
+      composing = false;
+      saveEditor(pane);
+      if (refreshPending) {
+        refreshPending = false;
+        requestAnimationFrame(refreshForSave);
+      }
+    });
     target.addEventListener("beforeinput", event => {
       if (event.isComposing || !event.inputType.startsWith("insert")) return;
       if (event.inputType === "insertFromDrop" || (event.data?.length ?? 1) > availableText(target)) event.preventDefault();
@@ -397,6 +446,7 @@
   document.addEventListener("selectionchange", rememberSelection);
   const check = byId("notes-check");
   const formatControls = { "notes-size": "fontSize", "notes-color": "foreColor", "notes-highlight": "hiliteColor" };
+  const formatShortcuts = new Map();
   for (const control of [bold, check, ...Object.keys(formatControls).map(byId)]) {
     control.addEventListener("pointerdown", rememberSelection);
   }
@@ -404,6 +454,9 @@
   bold.addEventListener("click", () => applyFormat("bold"));
   for (const [id, command] of Object.entries(formatControls)) {
     const control = byId(id);
+    for (const option of control.querySelectorAll("option[data-shortcut]")) {
+      formatShortcuts.set(option.dataset.shortcut, [command, option.value]);
+    }
     control.addEventListener("change", () => {
       if (control.value) applyFormat(command, control.value);
       control.value = "";
@@ -457,7 +510,14 @@
   byId("notes-next").addEventListener("click", () => moveMatch(1));
   dialog.addEventListener("keydown", event => {
     if (event.isComposing) return;
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+    const format = !composing && event.target === activeEditor && event.ctrlKey && event.altKey
+      && !event.metaKey && !event.shiftKey && !event.getModifierState("AltGraph") && formatShortcuts.get(event.code);
+    if (format) {
+      event.preventDefault();
+      if (event.repeat) return;
+      rememberSelection();
+      applyFormat(...format);
+    } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
       event.preventDefault(); toggleSearch(true);
     } else if (!search.hidden && event.key === "Escape") {
       event.preventDefault(); event.stopPropagation(); toggleSearch(false);
@@ -470,16 +530,22 @@
     if (dialog.open) saveDraft();
     if (drafts.size) { event.preventDefault(); event.returnValue = ""; }
   });
-  globalThis.refreshTodayNotes = () => {
+  function refreshForSave() {
     if (owner !== activeForestSave().key()) {
       dialog.close();
       owner = ""; pageId = ""; writing = undefined; savedRange = undefined;
+      composing = refreshPending = false;
       pageTitle.value = "";
       for (const pane of panes) { pane.editor.replaceChildren(); pane.title.value = ""; }
       search.hidden = history.hidden = true;
       query.value = "";
       byId("notes-find").setAttribute("aria-expanded", "false");
       byId("notes-history-toggle").setAttribute("aria-expanded", "false");
-    } else if (dialog.open && !drafts.has(draftKey())) renderPage();
-  };
+    } else if (dialog.open && composing) {
+      refreshPending = true;
+    } else if (dialog.open && !drafts.has(draftKey())) {
+      renderPage({ refresh: true });
+    }
+  }
+  globalThis.refreshTodayNotes = refreshForSave;
 })();

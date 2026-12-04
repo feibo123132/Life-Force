@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="theme-color" content="#284a36">
-  <title>生命森林</title>
+  <title>伊比庄园</title>
   <link rel="stylesheet" href="./forest.css">
   <link rel="stylesheet" href="./ranch.css">
   <link rel="preload" href="./assets/activity-board-art.png" as="image">
@@ -57,7 +57,6 @@
     <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
     <symbol id="cart" viewBox="0 0 24 24"><path d="M2 3h3l3 12h11l3-9H6m3 12h10"/><circle cx="10" cy="21" r="1"/><circle cx="18" cy="21" r="1"/></symbol>
     <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></symbol>
-    <symbol id="edit-action" viewBox="0 0 24 24"><path d="m5 15-1 5 5-1L20 8l-4-4L5 15Zm9-9 4 4"/></symbol>
     <symbol id="rank" viewBox="0 0 24 24"><path d="M4 20V11m5.5 9V5M15 20v-6m5.5 6V8"/><path d="M2.5 20h19"/></symbol>
     <symbol id="calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 11h18m-13 4h2m4 0h2m-8 3h2"/></symbol>
     <symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
@@ -120,7 +119,7 @@
             </div>
           </div>
           <div class="orbs" id="orbs" role="group" aria-label="家门口的待收生命力"></div>
-          <button class="cabin" id="cabin" type="button" aria-label="打开木屋里的今日事" aria-haspopup="dialog"></button>
+          <button class="cabin" id="cabin" type="button" aria-label="打开木屋里的今日事" aria-haspopup="dialog" title="左键打开今日事，右键打开伊比看板"></button>
         </div>
       </div>
     </div>
@@ -496,7 +495,6 @@
         </div>
         <div class="action-toolbar">
           <button class="action-add" id="add-action" type="button"><svg aria-hidden="true"><use href="#plus"/></svg>行动</button>
-          <button class="action-edit-toggle" id="toggle-action-edit" type="button" aria-pressed="false" aria-controls="habits"><svg aria-hidden="true"><use href="#edit-action"/></svg>编辑</button>
           <button class="action-rank-open" id="open-leaderboard" type="button" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#rank"/></svg>排行榜</button>
           <button class="action-rank-open" id="open-activity-board" type="button" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#action-grid"/></svg>数据板</button>
           <button id="open-ai-adventure-history" type="button" aria-haspopup="dialog" hidden><svg aria-hidden="true"><use href="#focus"/></svg><span>AI学习</span></button>
@@ -541,6 +539,7 @@
       <div class="activity-board-types" role="group" aria-label="记录类型">
         <button type="button" data-activity-type="guitar" aria-pressed="true"><span class="activity-board-kind-icon" aria-hidden="true"></span>吉他多种玩法</button>
         <button type="button" data-activity-type="workout" aria-pressed="false"><span class="activity-board-kind-icon" aria-hidden="true"></span>小健身</button>
+        <button type="button" data-activity-type="health" aria-pressed="false"><span class="activity-board-kind-icon" aria-hidden="true"></span>健康情况</button>
       </div>
       <div class="activity-board-toolbar">
         <div class="activity-board-periods" role="group" aria-label="统计周期">
@@ -573,7 +572,7 @@
           </div>
         </section>
         <div class="activity-board-content">
-          <section class="activity-board-sheet" aria-labelledby="activity-board-total-title">
+          <section id="activity-board-totals" class="activity-board-sheet" aria-labelledby="activity-board-total-title">
             <div class="activity-board-section-heading">
               <h3 class="activity-board-tag" id="activity-board-total-title"></h3>
               <span class="activity-board-tally"><svg aria-hidden="true"><use href="#calendar"/></svg><span id="activity-board-count" aria-live="polite"></span></span>
@@ -604,16 +603,16 @@
       </header>
       <div class="action-board-paper">
         <div class="leaderboard-tabs action-categories" role="group" aria-label="排行榜维度">
-          <button type="button" data-leaderboard="actions" aria-pressed="true" aria-controls="leaderboard-action-board"><svg aria-hidden="true"><use href="#rank"/></svg><span>行动生命力</span></button>
+          <button type="button" data-leaderboard="priority" aria-pressed="true" aria-controls="leaderboard-priority-board"><svg aria-hidden="true"><use href="#rank"/></svg><span>优先级</span></button>
           <button type="button" data-leaderboard="days" aria-pressed="false" aria-controls="leaderboard-day-board"><svg aria-hidden="true"><use href="#calendar"/></svg><span>单日生命力</span></button>
           <button type="button" data-leaderboard="praise" aria-pressed="false" aria-controls="leaderboard-praise-board"><svg aria-hidden="true"><use href="#spark"/></svg><span>赞美指数</span></button>
         </div>
-      <section class="leaderboard-board" id="leaderboard-action-board" aria-labelledby="leaderboard-action-title">
+      <section class="leaderboard-board" id="leaderboard-priority-board" aria-labelledby="leaderboard-priority-title">
         <div class="leaderboard-heading">
-          <h3 id="leaderboard-action-title">行动 · 累计生命力</h3>
-          <span class="leaderboard-note">不计日常与周常 · 点击展开</span>
+          <h3 id="leaderboard-priority-title">今日待办</h3>
+          <span class="leaderboard-note">按优先级从高到低</span>
         </div>
-        <ol id="leaderboard-actions" class="leaderboard-list"></ol>
+        <ol id="leaderboard-priority" class="leaderboard-list"></ol>
       </section>
       <section class="leaderboard-board" id="leaderboard-day-board" aria-labelledby="leaderboard-day-title" hidden>
         <div class="leaderboard-heading">
@@ -741,9 +740,23 @@
       <form method="dialog"><button class="dialog-close" type="submit" aria-label="关闭"><svg aria-hidden="true"><use href="#close"/></svg></button></form>
     </div>
     <form class="action-editor-form" id="action-editor-form">
-      <label for="action-name">行动名称</label>
-      <input id="action-name" maxlength="40" required autofocus>
-      <label for="action-description">具体做法（选填）</label>
+      <div class="action-field-row action-name-row">
+        <div>
+          <label for="action-name">行动名称</label>
+          <input id="action-name" maxlength="40" required autofocus>
+        </div>
+        <div id="action-once-row" hidden>
+          <label for="action-only-date" id="action-only-date-label">限定日期</label>
+          <input id="action-only-date" type="date" required disabled>
+        </div>
+      </div>
+      <div class="action-description-heading">
+        <label id="action-description-label" for="action-description">具体做法（选填）</label>
+        <div class="action-description-toggles">
+          <label><input id="action-pseudo-need" type="checkbox"> 伪需求</label>
+          <label><input id="action-completed" type="checkbox"> 已完成</label>
+        </div>
+      </div>
       <textarea id="action-description" maxlength="140" rows="5"></textarea>
       <div class="action-field-row">
         <div>
@@ -760,16 +773,18 @@
             <option value="" disabled selected>请选择</option>
             <option value="daily">每天</option>
             <option value="weekly">每周</option>
+            <option value="until-done">完成前每天</option>
             <option value="once">仅今天</option>
           </select>
         </div>
-        <div id="action-inspiration-row" hidden>
-          <label><input id="action-inspiration-completed" type="checkbox"> 已完成</label>
-        </div>
       </div>
-      <div id="action-once-row" hidden>
-        <label for="action-only-date" id="action-only-date-label">限定日期</label>
-        <input id="action-only-date" type="date" required disabled>
+      <div class="action-weekly-row" id="action-deadline-row" hidden>
+        <label for="action-deadline-days">截止天数（从开始日期算）</label>
+        <div class="action-weekly-field">
+          <input id="action-deadline-days" type="number" inputmode="numeric" min="0" step="1" disabled>
+          <span>天后</span>
+          <output id="action-deadline-date" for="action-only-date action-deadline-days"></output>
+        </div>
       </div>
       <div class="action-weekly-row" id="action-weekly-row" hidden>
         <label for="action-weekly-target">每周目标次数</label>
@@ -850,11 +865,29 @@
         <button type="button" aria-pressed="true" aria-controls="shop-plants"><svg aria-hidden="true"><use href="#sprout"/></svg>种苗</button>
         <button type="button" aria-pressed="false" aria-controls="shop-abstract-plants"><svg aria-hidden="true"><use href="#spark"/></svg>抽象种苗</button>
         <button type="button" aria-pressed="false" aria-controls="shop-fertilizer"><svg class="shop-sack" aria-hidden="true"><use href="#fertilizer-sack"/></svg>化肥</button>
+        <button type="button" aria-pressed="false" aria-controls="shop-vouchers">代金券</button>
       </div>
       <div class="shop-shelf">
         <div class="shop-grid shop-seedlings" id="shop-plants" tabindex="0" role="region" aria-label="种苗"></div>
         <div class="shop-grid shop-seedlings" id="shop-abstract-plants" tabindex="0" role="region" aria-label="抽象种苗" hidden></div>
         <div class="shop-grid shop-fertilizers" id="shop-fertilizer" hidden></div>
+        <div class="shop-grid shop-vouchers" id="shop-vouchers" tabindex="0" role="region" aria-label="代金券" hidden>
+          <p class="shop-voucher-note">金币余额 <strong id="shop-voucher-gold">0</strong></p>
+          <p class="shop-voucher-note" id="shop-voucher-note">兑换后发到同账号的伊比手账背包，无到期日。</p>
+        </div>
+        <template id="shop-voucher-template">
+          <article class="shop-card shop-voucher-card">
+            <div class="shop-voucher-art" aria-hidden="true"></div>
+            <div class="shop-product">
+              <span class="shop-name"></span>
+              <div class="shop-voucher-price">
+                <span class="shop-voucher-cost"></span>
+                <label class="shop-voucher-quantity">数量 <input type="number" inputmode="numeric" min="1" step="1" value="1" required disabled></label>
+              </div>
+              <button type="button" aria-haspopup="dialog" disabled>兑换</button>
+            </div>
+          </article>
+        </template>
         <p class="shop-status" id="shop-status" role="status"></p>
       </div>
     </div>
@@ -865,6 +898,14 @@
     <form class="purchase-actions" id="purchase-form" method="dialog">
       <button class="purchase-cancel" type="submit" autofocus>取消</button>
       <button class="primary" id="purchase-confirm" type="submit">确定购买</button>
+    </form>
+  </dialog>
+  <dialog class="purchase-dialog" id="voucher-confirm-dialog" aria-labelledby="voucher-confirm-title" aria-describedby="voucher-confirm-detail">
+    <div class="dialog-heading"><h2 id="voucher-confirm-title">确定兑换代金券？</h2></div>
+    <p id="voucher-confirm-detail"></p>
+    <form class="purchase-actions" id="voucher-confirm-form" method="dialog">
+      <button class="purchase-cancel" type="submit" autofocus>取消</button>
+      <button class="primary" id="voucher-confirm" type="submit">确定兑换</button>
     </form>
   </dialog>
   <dialog id="plant-picker" aria-labelledby="plant-picker-title">
@@ -970,17 +1011,17 @@
           <option value="5">22 · 更大</option>
           <option value="6">28 · 特大</option>
         </select>
-        <select id="notes-color" aria-label="文字颜色">
+        <select id="notes-color" aria-label="文字颜色" title="默认、蓝、绿、红、橙（Ctrl+Alt+1～5）">
           <option value="" selected disabled>文字颜色</option>
-          <option value="#614326">默认</option>
-          <option value="#245eb0">蓝色</option>
-          <option value="#2f6f41">绿色</option>
-          <option value="#aa332f">红色</option>
-          <option value="#a44b12">橙色</option>
+          <option value="#614326" data-shortcut="Digit1">默认</option>
+          <option value="#245eb0" data-shortcut="Digit2">蓝色</option>
+          <option value="#2f6f41" data-shortcut="Digit3">绿色</option>
+          <option value="#aa332f" data-shortcut="Digit4">红色</option>
+          <option value="#a44b12" data-shortcut="Digit5">橙色</option>
         </select>
-        <select id="notes-highlight" aria-label="高亮颜色">
+        <select id="notes-highlight" aria-label="高亮颜色" title="暖黄高亮（Ctrl+Alt+H）">
           <option value="" selected disabled>高亮</option>
-          <option value="#ffe399">暖黄</option>
+          <option value="#ffe399" data-shortcut="KeyH">暖黄</option>
           <option value="#d6ecab">嫩绿</option>
           <option value="#cbe7fa">浅蓝</option>
           <option value="#f9d7db">淡粉</option>

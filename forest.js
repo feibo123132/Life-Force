@@ -11,9 +11,11 @@ const defaultHabits = {
 };
 const initialHabits = () => Object.entries(defaultHabits).map(([id, { name, description }]) => ({ id, name, description }));
 const defaultActionCategories = new Map([
-  ["all", "全部"], ["study", "学习"], ["work", "工作"],
-  ["exercise", "锻炼"], ["music", "音乐"], ["inspiration", "灵感"], ["friends", "友人"], ["food", "美食"], ["finance", "理财"], ["value", "价值"], ["other", "其它"],
+  ["all", "临时"], ["study", "学习"], ["work", "工作"],
+  ["exercise", "锻炼"], ["music", "音乐"], ["inspiration", "灵感"], ["friends", "友人"], ["food", "美食"],
+  ["exploration", "探索"], ["development", "开发"], ["finance", "理财"], ["value", "价值"], ["other", "其它"],
 ]);
+const builtInActionCategoriesByCustomLabel = new Map([["价值", "value"], ["探索", "exploration"], ["开发", "development"]]);
 const legacyDailyActionGoal = 5;
 const dailyActionBonus = "daily-action-bonus";
 const whaleMoodBonus = "whale-mood-bonus";
@@ -626,6 +628,7 @@ const forestSyncMessages = {
   storage: "浏览器存储不可用，暂时无法同步。",
   conflict: "此设备和云端都有不同的进度。选择保留哪份存档，另一份会备份到此浏览器。",
   "conflict-storage": "浏览器空间不足，未能备份存档。请腾出空间后再选择。",
+  "conflict-voucher": "此设备的金币不足以保留已经兑换的扣款。请选择使用云端，当前进度会备份在此浏览器。",
 };
 
 function renderActiveForestSyncStatus() {
@@ -761,15 +764,17 @@ el.plots.addEventListener("focusout", event => {
 
 function showActions() {
   if (todayKey() !== renderedToday) updateControls();
-  setActionEditMode(false);
   el["action-status"].textContent = "";
   el.actions.showModal();
 }
 
-// 「仅今天」的灵感沿用已有的完成记录，旧存档无需补写状态。
-function inspirationCompletedOn(habit, entries = state.entries) {
-  if (habit.category !== "inspiration") return undefined;
-  if (!habit.onlyOn) return habit.inspirationFinishedOn;
+// 一次性行动沿用打卡记录。「完成前每天」取开始日期起的首次打卡。
+function actionCompletedOn(habit, entries = state.entries) {
+  if (!habit.onlyOn) return habit.finishedOn ?? habit.inspirationFinishedOn;
+  if (habitRepeat(habit) !== "until-done") {
+    return entries.some(entry => entry.kind === habit.id && !entry.weekly && entry.date === habit.onlyOn)
+      ? habit.onlyOn : undefined;
+  }
   let completedOn;
   for (const entry of entries) {
     if (entry.kind === habit.id && !entry.weekly && entry.date >= habit.onlyOn &&
@@ -778,34 +783,56 @@ function inspirationCompletedOn(habit, entries = state.entries) {
   return completedOn;
 }
 
-// 行动面板与日历共享同一套排期。灵感从开始日期保留到完成当天。
-function actionScheduledOn(habit, date, entries = state.entries) {
-  if (habit.category !== "inspiration") return !habit.onlyOn || habit.onlyOn === date;
-  const completedOn = inspirationCompletedOn(habit, entries);
-  return (!habit.onlyOn || habit.onlyOn <= date) && (!completedOn || date <= completedOn);
+function actionDeadline({ onlyOn, deadlineDays }) {
+  if (!Number.isSafeInteger(deadlineDays) || deadlineDays < 0) return;
+  const deadline = Date.parse(onlyOn + "T00:00:00Z") + deadlineDays * 86_400_000;
+  if (Number.isFinite(deadline) && deadline <= Date.UTC(9999, 11, 31)) {
+    return new Date(deadline).toISOString().slice(0, 10);
+  }
 }
 
-// 历史行动可以补记，已完成的一次性灵感只允许撤回已有记录。
+// 行动面板与日历共享排期。截止当天仍可完成。
+function actionScheduledOn(habit, date, entries = state.entries) {
+  if (!habit.onlyOn) {
+    const completedOn = actionCompletedOn(habit, entries);
+    return !completedOn || date < completedOn;
+  }
+  if (habitRepeat(habit) !== "until-done") return habit.onlyOn === date;
+  const deadline = actionDeadline(habit);
+  if (date < habit.onlyOn || (deadline && date > deadline)) return false;
+  const completedOn = actionCompletedOn(habit, entries);
+  return !completedOn || date <= completedOn;
+}
+
+// 历史行动可以补记。「完成前每天」若已完成，只能操作已有记录。
 function actionAvailableOn(habit, date, today) {
-  if (date > today || !actionVisibleOn(habit, date)) return false;
-  const completedOn = habit.onlyOn && inspirationCompletedOn(habit);
-  return !completedOn || date === completedOn
-    || state.entries.some(entry => entry.kind === habit.id && entry.date === date && !entry.weekly);
+  if (date > today) return false;
+  if (actionScheduledOn(habit, date) && (habitRepeat(habit) !== "until-done" || !actionCompletedOn(habit))) return true;
+  return state.entries.some(entry => entry.kind === habit.id && entry.date === date && !entry.weekly);
 }
 
 function actionVisibleOn(habit, date) {
-  return actionScheduledOn(habit, date) || state.entries.some(entry => entry.kind === habit.id && entry.date === date && !entry.weekly);
+  return actionScheduledOn(habit, date) || (!habit.onlyOn && actionCompletedOn(habit) === date)
+    || state.entries.some(entry => entry.kind === habit.id && entry.date === date && !entry.weekly);
 }
 
-// daily = 日常行动，weekly = 周常行动（一周内累计达标即算完成），once = 日抛行动（仅当天）。
+function actionRemindersEnded(habit, date) {
+  const completedOn = !habit.onlyOn && actionCompletedOn(habit);
+  return Boolean(completedOn && date >= completedOn);
+}
+
 function habitRepeat(habit) {
-  if (habit?.onlyOn) return "once";
+  if (habit?.onlyOn) {
+    // 旧存档没有该字段，限定日期的灵感按原来的方式继续提醒。
+    return (habit.untilDone ?? (habit.category === "inspiration")) ? "until-done" : "once";
+  }
   return Number.isInteger(habit?.weeklyTarget) && habit.weeklyTarget > 0 ? "weekly" : "daily";
 }
 
 function repeatLabel(habit) {
   const repeat = habitRepeat(habit);
-  if (repeat === "once") return habit.category === "inspiration" ? "完成前每天" : "今日限定";
+  if (repeat === "until-done") return "完成前每天";
+  if (repeat === "once") return "今日限定";
   if (repeat === "weekly") return `每周 ${habit.weeklyTarget} 次`;
   return "每天";
 }
@@ -981,10 +1008,13 @@ function habitDetailText(habit, day, weekDone = 0) {
   if (isTimeManagementAction(habit)) parts.push("看板记录满 24 小时自动完成");
   if (repeat === "weekly") {
     parts.push(`${viewingPast ? "当周" : "本周"} ${weekDone}/${habit.weeklyTarget}${weekDone >= habit.weeklyTarget ? " · 已达标" : ""}`);
-  } else if (repeat === "once" && habit.category !== "inspiration") {
+  } else if (repeat === "once") {
     parts.push(viewingPast ? "当天限定" : "仅今天");
+  } else if (repeat === "until-done") {
+    const deadline = actionDeadline(habit);
+    if (deadline) parts.push(`${formatDate(deadline)} 截止`);
   }
-  if (!habit.onlyOn && habit.category === "inspiration" && habit.inspirationFinishedOn === day) parts.push("灵感已完成");
+  if (actionRemindersEnded(habit, day)) parts.push("已完成");
   parts.push(actionPraiseLabel(habit.praiseScore), habit.description);
   const entry = state.entries.find(item => item.kind === habit.id && item.date === day && !item.weekly);
   parts.push(activityRecordSummary(entry));
@@ -1047,9 +1077,9 @@ function renderActionCalendar() {
   el["action-calendar-next"].disabled = calendarMonth.toISOString().slice(0, 7) >= today.slice(0, 7);
   el["action-calendar-date"].textContent = `${calendarDate.slice(0, 4)}年${formatDate(calendarDate)}`;
   const completed = new Map(state.entries.filter(entry => entry.date === calendarDate && !entry.weekly).map(entry => [entry.kind, entry]));
-  const calendarHabits = state.habits.filter(habit =>
-    actionScheduledOn(habit, calendarDate) || completed.has(habit.id));
-  el["action-calendar-count"].textContent = `已完成 ${totals.get(calendarDate) ?? 0} / ${calendarHabits.length}`;
+  const calendarHabits = state.habits.filter(habit => actionVisibleOn(habit, calendarDate));
+  const calendarGoal = calendarHabits.filter(habit => completed.has(habit.id) || actionScheduledOn(habit, calendarDate)).length;
+  el["action-calendar-count"].textContent = `已完成 ${totals.get(calendarDate) ?? 0} / ${calendarGoal}`;
   const habits = calendarHabits.map(habit => {
     const entry = completed.get(habit.id);
     const repeat = habitRepeat(habit);
@@ -1058,21 +1088,23 @@ function renderActionCalendar() {
     const button = document.createElement("button");
     button.type = "button";
     const actionable = actionAvailableOn(habit, calendarDate, today);
+    const finished = actionRemindersEnded(habit, calendarDate);
     button.disabled = !actionable;
     button.dataset.calendarHabit = habit.id;
-    button.setAttribute("aria-pressed", String(Boolean(entry)));
+    button.setAttribute("aria-pressed", String(Boolean(entry) || finished));
     const name = document.createElement("strong");
     name.textContent = habit.name;
     const label = document.createElement("span");
     // 周常打卡不给生命力，文案说清「已打卡 / 已达标」，别写成 +N。
     // 日抛行动在历史那天补记时点明「补记」，和当天的「标记完成」区分开。
-    const status = !actionable ? "已在其它日期完成"
+    const status = finished ? "已完成 · 已停止提醒"
+      : !actionable ? "已在其它日期完成"
       : entry?.source === "finance-link" || entry?.source === boardTimeSource ? "自动完成"
       : entry && isAiAdventure(habit) ? "当天已打卡 · 可撤销"
       : repeat === "weekly"
         ? (weekMet ? "已达标" : entry ? "已打卡" : `达标可得 +${actionReward(habit)}`)
         : entry ? "已完成"
-          : repeat === "once" && calendarDate !== today ? `+${actionReward(habit)} 补记完成`
+          : habit.onlyOn && calendarDate !== today ? `+${actionReward(habit)} 补记完成`
             : `+${actionReward(habit)} 标记完成`;
     label.textContent = repeat === "weekly" ? `${status} · ${calendarDate === today ? "本周" : "当周"} ${weekDone}/${habit.weeklyTarget}` : status;
     button.append(name, label);
@@ -1096,31 +1128,19 @@ function renderActionCalendar() {
   nextFocus?.focus({ preventScroll: true });
 }
 
-// 生命力榜沿用两个口径，赞美榜按行动当前填写的指数排序。
-// ① 单个行动累计生命力 —— 日常每天都在做、周常按周结算，跟日抛行动不可比，排除在外。
-// ② 单日生命力 —— 排除周常达标奖励，因为「哪天凑满次数」带偶然性，会让那天凭空占优。
+// 单日生命力排除周常达标奖励，以免达标日凭空占优。
 function leaderboardRows() {
-  const actions = new Map();
   const days = new Map();
   for (const entry of state.entries) {
     if (!entry.date || entry.kind === "sample" || entry.weekly || entry.weeklyMark) continue;
     const points = actionReward(entry);
     if (!points) continue;
-    const habit = state.habits.find(item => item.id === entry.kind);
-    if (habit && habitRepeat(habit) === "once") {
-      const row = actions.get(habit.id) ?? { id: habit.id, name: habit.name, points: 0, count: 0 };
-      row.points += points;
-      row.count += 1;
-      actions.set(habit.id, row);
-    }
     const day = days.get(entry.date) ?? { points: 0, count: 0 };
     day.points += points;
     day.count += 1;
     days.set(entry.date, day);
   }
   return {
-    actions: [...actions.values()].sort((a, b) =>
-      b.points - a.points || b.count - a.count || a.name.localeCompare(b.name, "zh")),
     days: [...days].map(([date, row]) => ({ date, ...row })).sort((a, b) =>
       b.points - a.points || (a.date < b.date ? 1 : -1)),
     praise: state.habits.filter(habit => actionPraiseLabel(habit.praiseScore))
@@ -1134,8 +1154,33 @@ function leaderboardRows() {
   };
 }
 
+function pendingLeaderboardRows(day) {
+  const completed = new Set(state.entries.filter(entry => entry.date === day && !entry.weekly).map(entry => entry.kind));
+  const rows = [];
+  for (const habit of state.habits) {
+    if (!actionScheduledOn(habit, day)) continue;
+    const finishedOn = actionCompletedOn(habit);
+    if (finishedOn && finishedOn <= day) continue;
+    const weekly = habitRepeat(habit) === "weekly";
+    const progress = weekly ? weeklyDone(habit, day) : 0;
+    if (weekly ? progress >= habit.weeklyTarget : completed.has(habit.id)) continue;
+    const level = actionPriorityLevel(habit.priorityScore);
+    const zone = actionEaseZone(habit.easeScore);
+    const description = habit.description?.trim();
+    rows.push({
+      title: habit.name, key: habit.id,
+      caption: [actionCategories.get(habitCategory(habit)), level,
+        weekly ? `周常 ${progress}/${habit.weeklyTarget}` : repeatLabel(habit), zone].filter(Boolean).join(" · "),
+      points: level ? habit.priorityScore : null, score: true,
+      easeScore: zone ? habit.easeScore : null,
+      detailLabel: "具体做法", detail: () => leaderboardActionDescription(description),
+    });
+  }
+  return rows.sort((a, b) => (b.points ?? -1) - (a.points ?? -1) || a.title.localeCompare(b.title, "zh"));
+}
+
 const weekdayNames = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
-let leaderboardDimension = "actions";
+let leaderboardDimension = "priority";
 // 展开状态按维度各记一个，换到另一个榜单再换回来时还能停在原来那一行。
 const leaderboardExpanded = new Map();
 
@@ -1218,22 +1263,7 @@ function dayLeaderboardDetail(date) {
   return leaderboardDetailNode(rows, footnotes);
 }
 
-// 行动明细：这项日抛行动每次完成是在哪天、各拿多少生命力。
-function actionLeaderboardDetail(habitId) {
-  const rows = state.entries
-    .filter(entry => entry.kind === habitId && entry.date && !entry.weekly && !entry.weeklyMark)
-    .filter(entry => actionReward(entry) > 0)
-    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
-    .map(entry => ({
-      name: formatDate(entry.date),
-      note: `${weekdayOf(entry.date)}${entry.source === "finance-link" || entry.source === boardTimeSource ? " · 自动" : ""}`,
-      points: actionReward(entry),
-    }));
-  return leaderboardDetailNode(rows, [], "这项行动还没有记录。");
-}
-
-// 赞美榜明细不是打卡记录，而是这项行动自己写的「具体做法」。
-function praiseLeaderboardDetail(description) {
+function leaderboardActionDescription(description) {
   const wrap = document.createElement("div");
   wrap.className = "leaderboard-praise";
   const label = document.createElement("span");
@@ -1252,7 +1282,9 @@ function praiseLeaderboardDetail(description) {
 }
 
 function renderLeaderboard() {
-  const { actions, days, praise } = leaderboardRows();
+  const { days, praise } = leaderboardRows();
+  const day = actionEditorDay();
+  el["leaderboard-priority-title"].textContent = day === todayKey() ? "今日待办" : `${formatDate(day)}待办`;
   for (const tab of el["leaderboard-dialog"].querySelectorAll("[data-leaderboard]")) {
     const active = tab.dataset.leaderboard === leaderboardDimension;
     tab.setAttribute("aria-pressed", String(active));
@@ -1291,16 +1323,24 @@ function renderLeaderboard() {
       copy.append(name, caption);
       const points = document.createElement("span");
       points.className = "leaderboard-points";
-      points.textContent = row.score ? `${row.points} 分` : `+${row.points}`;
-      head.append(rank, copy, points);
+      points.textContent = row.points === null ? "未评分" : row.score ? `${row.points} 分` : `+${row.points}`;
+      head.append(rank, copy);
+      const easeText = row.easeScore === undefined ? "" : row.easeScore === null ? "未评分" : `${row.easeScore} 分`;
+      if (easeText) {
+        const scores = document.createElement("span");
+        scores.className = "leaderboard-pending-scores";
+        const ease = document.createElement("span");
+        ease.className = "leaderboard-points leaderboard-ease-points";
+        ease.textContent = easeText;
+        scores.append(points, ease);
+        head.append(scores);
+      } else {
+        head.append(points);
+      }
       if (!row.detail) {
         item.append(head);
         return item;
       }
-      const caret = document.createElement("i");
-      caret.className = "leaderboard-caret";
-      caret.setAttribute("aria-hidden", "true");
-      head.append(caret);
       const detail = document.createElement("div");
       detail.className = "leaderboard-detail";
       detail.id = `leaderboard-detail-${dimension}-${index}`;
@@ -1308,7 +1348,8 @@ function renderLeaderboard() {
       detail.append(row.detail());
       head.setAttribute("aria-controls", detail.id);
       head.setAttribute("aria-expanded", String(!detail.hidden));
-      head.setAttribute("aria-label", `${row.title}，${row.caption}，${detail.hidden ? "展开" : "收起"}${row.detailLabel ?? "明细"}`);
+      const scoreLabel = easeText ? `，优先级${points.textContent}，轻松值${easeText}` : "";
+      head.setAttribute("aria-label", `${row.title}，${row.caption}${scoreLabel}，${detail.hidden ? "展开" : "收起"}${row.detailLabel ?? "明细"}`);
       item.classList.toggle("is-open", !detail.hidden);
       head.addEventListener("click", () => {
         const open = leaderboardExpanded.get(dimension) === row.key;
@@ -1323,10 +1364,7 @@ function renderLeaderboard() {
       return item;
     }));
   };
-  fill(el["leaderboard-actions"], actions.map(row => ({
-    title: row.name, caption: `${row.count} 次`, points: row.points,
-    key: row.id, detail: () => actionLeaderboardDetail(row.id),
-  })), "还没有日抛行动的生命力记录。", "actions");
+  fill(el["leaderboard-priority"], pendingLeaderboardRows(day), "这一天没有未完成的行动。", "priority");
   fill(el["leaderboard-days"], days.slice(0, 10).map(row => ({
     title: `${row.date.slice(0, 4)}年${formatDate(row.date)}`,
     caption: `${weekdayOf(row.date)} · ${row.count} 项行动`,
@@ -1335,7 +1373,7 @@ function renderLeaderboard() {
   })), "还没有可排行的日子。", "days");
   fill(el["leaderboard-praise"], praise.map(row => ({
     title: row.name, caption: actionPraiseLabel(row.points).split(" · ")[0], points: row.points, score: true,
-    key: row.id, detailLabel: "具体做法", detail: () => praiseLeaderboardDetail(row.description),
+    key: row.id, detailLabel: "具体做法", detail: () => leaderboardActionDescription(row.description),
   })), "在行动编辑中填写赞美指数，即可加入榜单。", "praise");
   el["leaderboard-status"].textContent = leaderboardDimension === "days" && days.length > 10
     ? `单日榜只显示前 10 天，共 ${days.length} 天有记录。`
@@ -1487,6 +1525,7 @@ const plantOptions = new Map();
 const fertilizerOptions = new Map();
 let editingHabit;
 let editingHabitContext;
+const routineActionFilter = "routine";
 let actionFilter = "all";
 let actionCategoryPage = 0;
 let actionCategories;
@@ -1494,13 +1533,16 @@ let actionCategories;
 function habitCategory(habit) {
   const category = habit?.category;
   if (category !== "all" && actionCategories.has(category)) return category;
-  if (state.customActionCategories.some(item => item.id === category && item.label.trim() === "价值")) return "value";
-  return "other";
+  const custom = state.customActionCategories.find(item => item.id === category);
+  return builtInActionCategoriesByCustomLabel.get(custom?.label.trim()) ?? "other";
 }
 
 function actionCategoryArtwork(category) {
   const label = actionCategories.get(category)?.trim();
-  const artwork = { 全部: "all", 学习: "study", 工作: "work", 锻炼: "exercise", 音乐: "music", 灵感: "inspiration", 友人: "friends", 美食: "food", 理财: "finance", 价值: "value", 摄影: "photography", 注意: "warning" }[label] ?? "other";
+  const artwork = category === routineActionFilter ? "routine"
+    : { 临时: "all", 学习: "study", 工作: "work", 锻炼: "exercise", 音乐: "music", 灵感: "inspiration",
+      友人: "friends", 美食: "food", 探索: "exploration", 开发: "development", 理财: "finance", 价值: "value",
+      摄影: "photography", 注意: "warning" }[label] ?? "other";
   const image = document.createElement("img");
   image.src = forestAssetUrl(`./assets/action-icons/${artwork}.webp`);
   image.alt = "";
@@ -1528,28 +1570,35 @@ function actionCategoryOrder(categories) {
   return entries;
 }
 
+function actionFilterOrder() {
+  const filters = actionCategoryOrder(actionCategories);
+  filters.splice(1, 0, [routineActionFilter, "常态"]);
+  return filters;
+}
+
 function actionCategoryPages() {
-  const secondaryLabels = ["工作", "其它", "注意"];
+  const secondaryLabels = ["摄影", "理财", "价值", "工作", "其它", "注意"];
   const categories = actionCategoryOrder(actionCategories).filter(([id]) => id !== "all");
-  const primary = categories.filter(([, label]) => !secondaryLabels.includes(label));
-  const secondary = categories.filter(([, label]) => secondaryLabels.includes(label))
-    .sort((left, right) => secondaryLabels.indexOf(left[1]) - secondaryLabels.indexOf(right[1]));
-  // “全部” stays on every page. Keep 理财 and 价值 together at page boundaries.
-  const takePage = items => items.splice(0, items[10]?.[0] === "finance" && items[11]?.[0] === "value" ? 10 : 11);
-  const pages = [takePage(primary)];
+  const primary = categories.filter(([, label]) => !secondaryLabels.includes(label.trim()));
+  const secondary = categories.filter(([, label]) => secondaryLabels.includes(label.trim()))
+    .sort((left, right) => secondaryLabels.indexOf(left[1].trim()) - secondaryLabels.indexOf(right[1].trim()));
+  // 「临时」和「常态」在每页各占一格。
+  const pageSize = 10;
+  const pages = [primary.splice(0, pageSize)];
   const remaining = [...secondary, ...primary];
-  while (remaining.length) pages.push(takePage(remaining));
+  while (remaining.length) pages.push(remaining.splice(0, pageSize));
   return pages;
 }
 
 function updateActionCategoryPage() {
   const pages = actionCategoryPages();
   actionCategoryPage = Math.min(actionCategoryPage, pages.length - 1);
-  const visible = new Set(pages[actionCategoryPage].map(([id]) => id));
-  const order = new Map(["all", ...pages.flat().map(([id]) => id)].map((id, index) => [id, index]));
+  const fixed = ["all", routineActionFilter];
+  const visible = new Set([...fixed, ...pages[actionCategoryPage].map(([id]) => id)]);
+  const order = new Map([...fixed, ...pages.flat().map(([id]) => id)].map((id, index) => [id, index]));
   const tabs = [...el["action-categories"].children].sort((left, right) => order.get(left.dataset.category) - order.get(right.dataset.category));
   el["action-categories"].append(...tabs);
-  for (const tab of el["action-categories"].children) tab.hidden = tab.dataset.category !== "all" && !visible.has(tab.dataset.category);
+  for (const tab of el["action-categories"].children) tab.hidden = !visible.has(tab.dataset.category);
   const next = el["action-category-next"];
   next.hidden = pages.length < 2;
   next.textContent = actionCategoryPage < pages.length - 1 ? "下一页 ›" : pages.length === 2 ? "‹ 上一页" : "返回首页";
@@ -1565,16 +1614,16 @@ function renderActionCategories() {
   actionCategories = new Map(defaultActionCategories);
   actionCategories.delete("other");
   for (const { id, label } of state.customActionCategories) {
-    if (label.trim() !== "价值") actionCategories.set(id, actionCategoryLabel(label));
+    if (!builtInActionCategoriesByCustomLabel.has(label.trim())) actionCategories.set(id, actionCategoryLabel(label));
   }
   actionCategories.set("other", defaultActionCategories.get("other"));
-  if (!actionCategories.has(actionFilter)) actionFilter = "all";
+  if (actionFilter !== routineActionFilter && !actionCategories.has(actionFilter)) actionFilter = "all";
   const tabs = el["action-categories"];
   const options = el["action-category-options"];
   const selected = el["action-category"].value;
   tabs.replaceChildren();
   options.replaceChildren();
-  for (const [category, label] of actionCategoryOrder(actionCategories)) {
+  for (const [category, label] of actionFilterOrder()) {
     const tab = document.createElement("button");
     tab.type = "button";
     tab.dataset.category = category;
@@ -1592,7 +1641,7 @@ function renderActionCategories() {
       el.habits.scrollTop = 0;
     });
     tabs.append(tab);
-    if (category === "all") continue;
+    if (category === "all" || category === routineActionFilter) continue;
     const option = document.createElement("button");
     option.type = "button";
     option.value = category;
@@ -1600,7 +1649,7 @@ function renderActionCategories() {
     options.append(option);
   }
   setActionEditorCategory(selected);
-  if (actionFilter !== "all") actionCategoryPage = Math.max(0, actionCategoryPages().findIndex(page => page.some(([id]) => id === actionFilter)));
+  if (actionFilter !== "all" && actionFilter !== routineActionFilter) actionCategoryPage = Math.max(0, actionCategoryPages().findIndex(page => page.some(([id]) => id === actionFilter)));
   updateActionCategoryPage();
 }
 
@@ -1639,8 +1688,10 @@ function filterHabits() {
     tab.setAttribute("aria-pressed", String(tab.dataset.category === actionFilter));
   }
   let visibleCount = 0;
-  for (const { row } of habitButtons.values()) {
-    row.hidden = actionFilter !== "all" && row.dataset.category !== actionFilter;
+  for (const { row, repeat } of habitButtons.values()) {
+    const routine = repeat === "daily" || repeat === "weekly";
+    row.hidden = actionFilter === "all" ? routine
+      : actionFilter === routineActionFilter ? !routine : row.dataset.category !== actionFilter;
     if (!row.hidden) visibleCount++;
   }
   el.habits.classList.toggle("is-scrollable", visibleCount > 4);
@@ -1658,6 +1709,16 @@ function actionPraiseTier(score) {
 function actionPraiseLabel(score) {
   const tier = actionPraiseTier(score);
   return tier < 0 ? "" : `${actionPraiseQualities[tier]} · ${score} 分`;
+}
+
+function actionPriorityLevel(score) {
+  const tier = actionPraiseTier(score);
+  return tier < 0 ? "" : `${4 - tier}级`;
+}
+
+function actionEaseZone(score) {
+  if (!Number.isInteger(score) || score < 0 || score > 100) return "";
+  return score >= 90 ? "甜点区" : score >= 80 ? "舒适区" : score >= 60 ? "常规区" : score >= 30 ? "成长区" : "超越区";
 }
 
 function updateActionPraiseQuality(score) {
@@ -1684,7 +1745,7 @@ function openActionPhoto(title, photo, description) {
 function renderHabits(day = todayKey()) {
   habitButtons.clear();
   el.habits.replaceChildren();
-  const repeatOrder = { once: 0, daily: 1, weekly: 2 };
+  const repeatOrder = { once: 0, "until-done": 0, daily: 1, weekly: 2 };
   const categoryOrder = new Map(actionCategoryOrder(actionCategories).map(([category], index) => [category, index]));
   const habits = [...state.habits].sort((left, right) =>
     repeatOrder[habitRepeat(left)] - repeatOrder[habitRepeat(right)] ||
@@ -1750,13 +1811,6 @@ function renderHabits(day = todayKey()) {
     side.append(reward);
     button.append(artwork, chip, copy, side);
 
-    const edit = document.createElement("button");
-    edit.type = "button";
-    edit.className = "action-edit";
-    edit.title = "编辑行动";
-    edit.setAttribute("aria-label", `编辑${habit.name}`);
-    edit.innerHTML = icon("edit-action");
-    edit.addEventListener("click", () => openActionEditor(habit.id));
     const photo = actionPhoto(habit);
     if (photo) {
       const thumbnail = document.createElement("img");
@@ -1766,9 +1820,9 @@ function renderHabits(day = todayKey()) {
       thumbnail.loading = "lazy";
       side.prepend(thumbnail);
     }
-    row.append(button, control, edit);
+    row.append(button, control);
     el.habits.append(row);
-    habitButtons.set(habit.id, { row, button, control, edit, rewardAmount, description });
+    habitButtons.set(habit.id, { row, button, control, repeat, rewardAmount, description });
   }
   filterHabits();
 }
@@ -1792,6 +1846,8 @@ function openActionEditor(id) {
   el["action-name"].value = habit?.name ?? "";
   el["action-name"].setCustomValidity("");
   el["action-description"].value = habit?.description ?? "";
+  actionPseudoNeedInput.checked = habit?.pseudoNeed === true;
+  updateActionDescriptionLabel();
   el["action-category-picker"].open = false;
   setActionEditorCategory(habit ? habitCategory(habit) : actionFilter);
   el["action-photo-file"].value = "";
@@ -1802,10 +1858,11 @@ function openActionEditor(id) {
   el["action-repeat"].querySelector('[value="weekly"]').disabled = historical && !lockedRepeat;
   el["action-only-date"].max = todayKey();
   el["action-only-date"].value = habit?.onlyOn ?? day;
+  el["action-deadline-days"].value = habit?.deadlineDays ?? "";
   el["action-weekly-target"].value = habit?.weeklyTarget ?? 4;
   updateActionRepeatFields();
-  el["action-inspiration-completed"].checked = false;
-  renderActionInspirationField(habit);
+  actionCompletionInput.checked = false;
+  renderActionEditorCompletion(habit);
   renderActionPhotoField();
   el["action-reward"].value = actionReward(habit);
   el["action-praise"].value = habit?.praiseScore ?? "";
@@ -1825,23 +1882,37 @@ function openActionEditor(id) {
 function updateActionRepeatFields() {
   const repeat = el["action-repeat"].value;
   const weekly = repeat === "weekly";
-  const once = repeat === "once";
+  const untilDone = repeat === "until-done";
+  const editDate = untilDone || (Boolean(editingHabit) && repeat === "once");
   el["action-weekly-row"].hidden = !weekly;
   el["action-weekly-target"].disabled = !weekly;
-  el["action-once-row"].hidden = !once;
-  el["action-only-date"].disabled = !once;
+  el["action-once-row"].hidden = !editDate;
+  el["action-only-date"].disabled = !editDate;
+  el["action-only-date-label"].textContent = untilDone ? "开始日期" : "限定日期";
+  el["action-deadline-row"].hidden = !untilDone;
+  const deadlineInput = el["action-deadline-days"];
+  deadlineInput.disabled = !untilDone;
+  const habit = state.habits.find(item => item.id === editingHabit);
+  deadlineInput.required = untilDone && (habitRepeat(habit) !== "until-done" || habit?.deadlineDays !== undefined);
+  updateActionDeadlinePreview();
   updateActionCreateButton();
 }
 
-function renderActionInspirationField(habit) {
-  const inspiration = el["action-category"].value === "inspiration";
-  const checkbox = el["action-inspiration-completed"];
-  el["action-inspiration-row"].hidden = checkbox.disabled = !inspiration;
-  el["action-only-date-label"].textContent = inspiration ? "开始日期" : "限定日期";
-  if (habit || !inspiration) checkbox.checked = inspiration && Boolean(habit && inspirationCompletedOn(habit));
+function updateActionDeadlinePreview() {
+  const deadline = actionDeadline({
+    onlyOn: el["action-only-date"].value,
+    deadlineDays: el["action-deadline-days"].valueAsNumber,
+  });
+  el["action-deadline-date"].textContent = deadline ? `截止于 ${deadline}` : "";
+}
+
+function renderActionEditorCompletion(habit) {
+  if (habit) actionCompletionInput.checked = Boolean(actionCompletedOn(habit));
 }
 
 el["action-repeat"].addEventListener("input", updateActionRepeatFields);
+el["action-only-date"].addEventListener("input", updateActionDeadlinePreview);
+el["action-deadline-days"].addEventListener("input", updateActionDeadlinePreview);
 
 function updateActionCreateButton() {
   el["create-action"].disabled = !el["action-repeat"].value
@@ -1991,20 +2062,17 @@ el["action-photo-file"].addEventListener("change", async event => {
   }
 });
 
-function setActionEditMode(editing) {
-  el.habits.classList.toggle("is-editing", editing);
-  el["toggle-action-edit"].setAttribute("aria-pressed", String(editing));
-}
-
-el["toggle-action-edit"].addEventListener("click", () => {
-  setActionEditMode(!el.habits.classList.contains("is-editing"));
-});
 el["add-action"].addEventListener("click", () => openActionEditor());
 el["open-action-log"].addEventListener("click", () => showJournal());
 const actionPraiseInput = el["action-praise"];
 const actionPriorityInput = el["action-priority-score"];
 const actionEaseInput = el["action-ease-score"];
-const inspirationCompletionInput = el["action-inspiration-completed"];
+const actionPseudoNeedInput = el["action-pseudo-need"];
+const actionCompletionInput = el["action-completed"];
+
+function updateActionDescriptionLabel() {
+  el["action-description-label"].textContent = actionPseudoNeedInput.checked ? "伪需求原因" : "具体做法（选填）";
+}
 
 function actionEditorScores() {
   return {
@@ -2014,42 +2082,42 @@ function actionEditorScores() {
 }
 
 function renderActionScores() {
-  const priority = actionPraiseTier(actionPriorityInput.valueAsNumber);
-  el["action-priority-level"].value = priority < 0 ? "" : `${4 - priority}级`;
-  const score = actionEaseInput.valueAsNumber;
-  el["action-ease-zone"].value = !actionEaseInput.validity.valid || !Number.isInteger(score) ? ""
-    : score >= 90 ? "甜点区" : score >= 80 ? "舒适区" : score >= 60 ? "常规区" : score >= 30 ? "成长区" : "超越区";
+  const priorityBadge = el["action-priority-level"];
+  priorityBadge.value = actionPriorityLevel(actionPriorityInput.valueAsNumber);
+  priorityBadge.dataset.level = priorityBadge.value;
+  el["action-ease-zone"].value = actionEaseZone(actionEaseInput.valueAsNumber);
 }
 
-inspirationCompletionInput.addEventListener("input", () => {
+actionCompletionInput.addEventListener("input", () => {
   if (!editingHabit) return;
   const habit = state.habits.find(item => item.id === editingHabit);
   const status = el["action-editor-status"];
   if (editingHabitContext?.saveKey !== activeForestSave().key()) {
     status.textContent = "当前存档已切换，请关闭后重新打开。";
-  } else if (habit?.category === "inspiration") {
-    const completedOn = inspirationCompletedOn(habit);
-    const { checked } = inspirationCompletionInput;
+  } else if (habit) {
+    const completedOn = actionCompletedOn(habit);
+    const { checked } = actionCompletionInput;
     const { day } = editingHabitContext;
     if (checked !== Boolean(completedOn)) {
       if (habit.onlyOn) {
-        const date = completedOn || (habit.onlyOn > day ? habit.onlyOn : day);
+        const date = completedOn || (habitRepeat(habit) === "until-done" && day > habit.onlyOn ? day : habit.onlyOn);
         toggleActionCompletion(habit.id, date, status, true);
       } else {
         const habits = state.habits.map(item => item === habit
-          ? { ...item, inspirationFinishedOn: checked ? day : undefined } : item);
+          ? { ...item, inspirationFinishedOn: undefined, finishedOn: checked ? day : undefined } : item);
         if (saveHabits(habits)) status.textContent = checked ? "已完成" : "已恢复提醒";
       }
     }
   }
-  renderActionInspirationField(state.habits.find(item => item.id === editingHabit));
+  renderActionEditorCompletion(state.habits.find(item => item.id === editingHabit));
 });
 
 el["action-editor-form"].addEventListener("input", event => {
-  if (event.target === el["action-photo-file"] || event.target === inspirationCompletionInput) return;
+  if (event.target === el["action-photo-file"] || event.target === actionCompletionInput) return;
+  if (event.target === actionPseudoNeedInput) updateActionDescriptionLabel();
   if (event.target === el["action-category"]) {
     renderActionPhotoField();
-    renderActionInspirationField(state.habits.find(item => item.id === editingHabit));
+    renderActionEditorCompletion(state.habits.find(item => item.id === editingHabit));
   }
   updateActionPraiseQuality(actionPraiseInput.valueAsNumber);
   renderActionScores();
@@ -2086,23 +2154,34 @@ el["action-editor-form"].addEventListener("input", event => {
   const description = el["action-description"].value.trim();
   const category = el["action-category"].value;
   const repeat = el["action-repeat"].value;
+  const untilDone = repeat === "until-done";
+  const dated = repeat === "once" || untilDone;
   if (repeat === "weekly" && !el["action-weekly-target"].validity.valid) {
     el["action-editor-status"].textContent = "每周目标次数请输入 1–7 的整数。";
     return;
   }
-  if (repeat === "once" && !el["action-only-date"].validity.valid) {
-    el["action-editor-status"].textContent = "请选择今天或以前的限定日期。";
+  if (dated && !el["action-only-date"].validity.valid) {
+    el["action-editor-status"].textContent = untilDone ? "请选择今天或以前的开始日期。" : "请选择今天或以前的限定日期。";
     return;
   }
-  const onlyOn = repeat === "once" ? el["action-only-date"].value : undefined;
+  const onlyOn = dated ? el["action-only-date"].value : undefined;
+  const deadlineInput = el["action-deadline-days"];
+  const deadlineDays = untilDone && deadlineInput.value ? deadlineInput.valueAsNumber : undefined;
+  if (untilDone && (!deadlineInput.validity.valid || (deadlineDays !== undefined && !actionDeadline({ onlyOn, deadlineDays })))) {
+    el["action-editor-status"].textContent = "请输入有效的截止天数（0 或正整数）。";
+    return;
+  }
   const weeklyTarget = repeat === "weekly" ? el["action-weekly-target"].valueAsNumber : undefined;
   const praiseScore = actionPraiseInput.value ? actionPraiseInput.valueAsNumber : undefined;
-  const inspirationFinishedOn = category === "inspiration" && !onlyOn ? habit.inspirationFinishedOn : undefined;
-  const updated = { ...habit, name, description, category, reward, onlyOn, weeklyTarget, praiseScore, inspirationFinishedOn, ...actionEditorScores() };
+  const finishedOn = onlyOn ? undefined : habit.finishedOn ?? habit.inspirationFinishedOn;
+  const pseudoNeed = actionPseudoNeedInput.checked || undefined;
+  const updated = { ...habit, name, description, pseudoNeed, category, reward, onlyOn,
+    untilDone: dated ? untilDone : undefined, deadlineDays, weeklyTarget, praiseScore, inspirationFinishedOn: undefined, finishedOn, ...actionEditorScores() };
   const habits = state.habits.map(item => item === habit ? updated : item);
   if (saveHabits(habits)) {
     el["action-editor-status"].textContent = "已保存";
-    renderActionInspirationField(updated);
+    if (deadlineDays !== undefined) deadlineInput.required = true;
+    renderActionEditorCompletion(updated);
   }
 });
 el["action-editor-form"].addEventListener("submit", event => {
@@ -2132,20 +2211,33 @@ el["action-editor-form"].addEventListener("submit", event => {
     el["action-editor-status"].textContent = "每周目标次数请输入 1–7 的整数。";
     return;
   }
-  if (repeat === "once" && !el["action-only-date"].validity.valid) {
-    el["action-editor-status"].textContent = "请选择今天或以前的限定日期。";
+  const untilDone = repeat === "until-done";
+  if (untilDone && !el["action-only-date"].validity.valid) {
+    el["action-editor-status"].textContent = "请选择今天或以前的开始日期。";
     return;
   }
-  const onlyOn = repeat === "once" ? el["action-only-date"].value : undefined;
+  const onlyOn = untilDone ? el["action-only-date"].value : repeat === "once" ? editingHabitContext.day : undefined;
+  const deadlineDays = untilDone ? el["action-deadline-days"].valueAsNumber : undefined;
+  const deadline = untilDone ? actionDeadline({ onlyOn, deadlineDays }) : undefined;
+  if (untilDone && !deadline) {
+    el["action-editor-status"].textContent = "请输入有效的截止天数（0 或正整数）。";
+    return;
+  }
+  if (actionCompletionInput.checked && deadline && editingHabitContext.day > deadline) {
+    el["action-editor-status"].textContent = "当前查看日期已过截止日，请调整截止天数或取消勾选已完成。";
+    return;
+  }
   const weeklyTarget = repeat === "weekly" ? el["action-weekly-target"].valueAsNumber : undefined;
   if (category === "food" && editingHabitContext.loadingPhoto) return;
   const photo = category === "food" ? editingHabitContext.photo : undefined;
-  const habit = { id, name, description, category, reward, onlyOn, weeklyTarget, praiseScore, photo, ...actionEditorScores() };
+  const pseudoNeed = actionPseudoNeedInput.checked || undefined;
+  const habit = { id, name, description, pseudoNeed, category, reward, onlyOn,
+    untilDone: onlyOn ? untilDone : undefined, deadlineDays, weeklyTarget, praiseScore, photo, ...actionEditorScores() };
   const entries = [...state.entries];
-  if (category === "inspiration" && inspirationCompletionInput.checked) {
+  if (actionCompletionInput.checked) {
     const { day } = editingHabitContext;
-    if (onlyOn) addActionEntry(habit, onlyOn > day ? onlyOn : day, undefined, { ...state, entries });
-    else habit.inspirationFinishedOn = day;
+    if (onlyOn) addActionEntry(habit, untilDone && day > onlyOn ? day : onlyOn, undefined, { ...state, entries });
+    else habit.finishedOn = day;
   }
   const habits = [...state.habits, habit];
   if ((!photo || actionPhotoFits(habits)) && saveHabits(habits, entries)) el["action-editor"].close();
@@ -2286,23 +2378,24 @@ function updateControls() {
   for (const habit of state.habits) {
     const controls = habitButtons.get(habit.id);
     if (!controls) continue;
-    const { button, control, edit, rewardAmount, description, row } = controls;
+    const { button, control, rewardAmount, description, row } = controls;
     const entry = completed.get(habit.id);
     const done = Boolean(entry);
     const adventure = isAiAdventure(habit);
     const repeat = habitRepeat(habit);
-    const actionable = habit.category !== "inspiration" || repeat !== "once" || actionAvailableOn(habit, day, today);
+    const finished = actionRemindersEnded(habit, day);
+    const actionable = actionAvailableOn(habit, day, today);
     // 周常的打卡记录不带生命力，行内始终展示这项行动的奖励额度。
     const reward = repeat === "weekly" ? actionReward(habit) : actionReward(entry ?? habit);
     const weekTarget = repeat === "weekly" ? habit.weeklyTarget : 0;
     const weekProgress = repeat === "weekly" ? weeklyDone(habit, day) : 0;
     const weekMet = repeat === "weekly" && weekProgress >= weekTarget;
     // 周常按「本周」结算，不占今日进度；今日进度只统计今天必须做的日常与日抛行动。
-    if (repeat === "weekly") {
+    if (repeat === "weekly" && !finished) {
       weeklyCount++;
       weekGoal += weekTarget;
       weekDone += Math.min(weekProgress, weekTarget);
-    } else if (actionable || done) {
+    } else if (repeat !== "weekly" && !finished && (actionable || done)) {
       goal++;
       if (done) completedCount++;
       else earnableReward += reward;
@@ -2314,7 +2407,7 @@ function updateControls() {
     }
     row.dataset.week = weekMet ? "done" : "";
     control.disabled = !actionable;
-    control.setAttribute("aria-pressed", String(done));
+    control.setAttribute("aria-pressed", String(done || finished));
     button.setAttribute("aria-description", [
       actionCategories.get(habitCategory(habit)),
       repeatLabel(habit),
@@ -2332,7 +2425,7 @@ function updateControls() {
       control.textContent = done ? "已打卡" : "";
       control.setAttribute("aria-label", `${done ? "撤销打卡或追加记录" : "完成"}「${habit.name}」`);
     }
-    control.title = control.disabled ? "已在其它日期完成"
+    control.title = control.disabled ? finished ? "已完成 · 已停止提醒" : "已在其它日期完成"
       : entry?.source === "finance-link" ? "已由存钱罐自动完成"
       : entry?.source === boardTimeSource ? "已根据伊比看板时长自动完成"
       : adventure ? done ? "撤销打卡或追加学习记录" : "填写学习记录并完成"
@@ -2344,9 +2437,6 @@ function updateControls() {
     rewardBox.title = repeat !== "weekly" ? "" : weekMet
       ? `本周已达标，可获得 ${reward} 点生命力`
       : `本周 ${weekTarget} 次达标后一次性获得 ${reward} 点`;
-    // 历史日期可编辑日常/日抛及其限定日期。
-    edit.disabled = false;
-    edit.title = viewingPast ? "编辑这一天的行动" : "编辑行动";
   }
   const count = document.createElement("span");
   count.textContent = completedCount;
@@ -2404,6 +2494,7 @@ function updateControls() {
   const pending = state.entries.reduce((total, entry) => entry.collected ? total : total + actionReward(entry), 0);
   el.balance.textContent = balance;
   el["shop-balance"].textContent = balance;
+  updateVoucherShop();
   el["collect-life"].disabled = pending === 0;
   el["pending-life"].hidden = pending === 0;
   el["pending-life"].textContent = `+${pending}`;
@@ -2645,6 +2736,10 @@ const activityPeriods = {
   year: { total: "当年合计", months: 12 },
 };
 const activityNumber = new Intl.NumberFormat("zh-CN", { maximumSignificantDigits: 12 });
+const activityBoardRecordTypes = {
+  ...activityRecordTypes,
+  health: { ...activityRecordTypes.workout, label: "健康情况", fields: [], textOnly: true },
+};
 const activityBoard = { type: "guitar", period: "day", day: "", calendarMonth: "", metrics: {} };
 const activityBoardTypes = el["activity-board"].querySelectorAll("[data-activity-type]");
 const activityBoardPeriods = el["activity-board"].querySelectorAll("[data-activity-period]");
@@ -2688,7 +2783,8 @@ function activityRecordDays(entries, config, today) {
     });
     if (config.textField) {
       const [id, label] = config.textField;
-      if (values[id]) record.push({ id, label, value: values[id] });
+      const value = typeof values[id] === "string" ? values[id].trim() : "";
+      if (value) record.push({ id, label, value });
     }
     if (!record.length) continue;
     if (!days.has(entry.date)) days.set(entry.date, { date: entry.date, records: [], totals: {} });
@@ -2791,12 +2887,32 @@ function renderActivityBoardTrend(range, days, field) {
 
 function renderActivityBoardRecords(days, daily, config) {
   const list = el["activity-board-records"];
-  el["activity-board-records-title"].textContent = daily ? "当天记录" : "按日期查看记录";
+  list.classList.toggle("activity-board-health-log", Boolean(config.textOnly));
+  el["activity-board-records-title"].textContent = config.textOnly ? "健康日志" : daily ? "当天记录" : "按日期查看记录";
   if (!days.length) {
     const empty = document.createElement("p");
     empty.className = "activity-board-empty";
     empty.textContent = daily ? `这一天暂无${config.label}记录。` : `这个周期暂无${config.label}记录。`;
     list.replaceChildren(empty);
+    return;
+  }
+  if (config.textOnly) {
+    list.replaceChildren(...days.map(({ date, records }) => {
+      const group = document.createElement("section");
+      group.className = "activity-board-health-day";
+      const heading = document.createElement("h4");
+      const time = document.createElement("time");
+      time.dateTime = date;
+      time.textContent = `${formatDate(date)} · ${weekdayOf(date)}`;
+      heading.append(time);
+      group.append(heading);
+      for (const [record] of records) {
+        const note = document.createElement("p");
+        note.textContent = record.value;
+        group.append(note);
+      }
+      return group;
+    }));
     return;
   }
   if (daily) {
@@ -2835,20 +2951,26 @@ function renderActivityBoardRecords(days, daily, config) {
 function renderActivityBoard() {
   const today = todayKey();
   const { type, day, period, metrics } = activityBoard;
-  const config = activityRecordTypes[type];
+  const config = activityBoardRecordTypes[type];
   const range = activityPeriodRange(day, period);
   const daily = period === "day";
   const allDays = activityRecordDays(state.entries, config, today);
   const days = [...allDays.values()].filter(day => day.date >= range.start && day.date <= range.end)
     .sort((a, b) => b.date.localeCompare(a.date));
-  const count = days.reduce((sum, day) => sum + day.records.length, 0);
-  const totals = config.fields.map(([id]) => activityBoardSum(days, id));
-  const selected = metrics[type] ?? config.fields[Math.max(0, totals.findIndex(value => value > 0))][0];
   for (const button of activityBoardTypes) button.setAttribute("aria-pressed", String(button.dataset.activityType === type));
   for (const button of activityBoardPeriods) button.setAttribute("aria-pressed", String(button.dataset.activityPeriod === period));
   el["activity-board-range"].textContent = range.label;
   el["activity-board-calendar-toggle"].setAttribute("aria-label", `选择日期，${range.label}`);
   el["activity-board-next"].disabled = range.end >= today;
+  el["activity-board-totals"].hidden = Boolean(config.textOnly);
+  el["activity-board-trend"].hidden = Boolean(config.textOnly) || daily || !days.length;
+  renderActivityBoardRecords(days, daily, config);
+  if (!el["activity-board-calendar"].hidden) renderActivityBoardCalendar(allDays, today);
+  if (config.textOnly) return;
+
+  const count = days.reduce((sum, day) => sum + day.records.length, 0);
+  const totals = config.fields.map(([id]) => activityBoardSum(days, id));
+  const selected = metrics[type] ?? config.fields[Math.max(0, totals.findIndex(value => value > 0))][0];
   el["activity-board-total-title"].textContent = activityPeriods[period].total;
   el["activity-board-count"].textContent = daily ? `${count} 笔记录` : `${count} 笔记录 · ${days.length} 个${config.label}日`;
   const focusedMetric = document.activeElement?.dataset.activityMetric;
@@ -2875,12 +2997,9 @@ function renderActivityBoard() {
   });
   el["activity-board-metrics"].replaceChildren(...cards);
   if (focusedMetric) cards.find(card => card.dataset.activityMetric === focusedMetric)?.focus();
-  el["activity-board-trend"].hidden = daily || !days.length;
   if (!el["activity-board-trend"].hidden) {
     renderActivityBoardTrend(range, days, config.fields.find(([id]) => id === selected));
   }
-  renderActivityBoardRecords(days, daily, config);
-  if (!el["activity-board-calendar"].hidden) renderActivityBoardCalendar(allDays, today);
 }
 
 function selectActivityBoardDay(day) {
@@ -2926,6 +3045,9 @@ function bindAutoHideScrollbars(dialog, areas) {
 
 bindAutoHideScrollbars(el["activity-board"], activityBoardScrollAreas);
 bindAutoHideScrollbars(el.actions, [el.habits]);
+bindAutoHideScrollbars(el.shop, [el["shop-vouchers"]]);
+const todayNotesDialog = el["today-notes"];
+bindAutoHideScrollbars(todayNotesDialog, [todayNotesDialog, ...todayNotesDialog.querySelectorAll(".notes-text")]);
 
 el["open-activity-board"].addEventListener("click", () => {
   setActivityBoardCalendar(false);
@@ -2968,7 +3090,7 @@ for (const [id, step] of [["activity-board-month-prev", -1], ["activity-board-mo
     month.setUTCMonth(month.getUTCMonth() + step);
     activityBoard.calendarMonth = month.toISOString().slice(0, 7);
     const today = todayKey();
-    renderActivityBoardCalendar(activityRecordDays(state.entries, activityRecordTypes[activityBoard.type], today), today);
+    renderActivityBoardCalendar(activityRecordDays(state.entries, activityBoardRecordTypes[activityBoard.type], today), today);
     if (el[id].disabled) el["activity-board-month-prev"].focus();
   });
 }
@@ -3468,7 +3590,7 @@ function toggleActionCompletion(kind, date = todayKey(), status = el["action-sta
 
 function refreshActionCompletion(habit, date) {
   const visibleDay = actionEditorDay();
-  if (habit.category === "inspiration" && habit.onlyOn && date !== visibleDay) renderHabits(visibleDay);
+  if (habitRepeat(habit) === "until-done" && date !== visibleDay) renderHabits(visibleDay);
   renderOrbs();
   updateControls();
 }
@@ -3527,9 +3649,9 @@ function isTimeManagementAction(habit) {
 
 function refreshTimeManagementAction() {
   if (previewAssetUrl) return;
-  const habit = state.habits.find(isTimeManagementAction);
-  if (!habit) return;
   const date = todayKey();
+  const habit = state.habits.find(item => isTimeManagementAction(item) && actionScheduledOn(item, date));
+  if (!habit) return;
   if (state.entries.some(entry => entry.kind === habit.id && entry.date === date && !entry.weekly)) return;
   const save = activeForestSave();
   const uid = save.accountUid();
@@ -3954,11 +4076,20 @@ function hideToolCursor() {
 }
 
 const yibiBoardView = el["yibi-board-view"];
+const worldTitle = document.title;
 let worldRouteBeforeBoard = "#farm";
+
+el.cabin.addEventListener("contextmenu", event => {
+  if (event.button !== 2 || (event.pointerType && event.pointerType !== "mouse")) return;
+  event.preventDefault();
+  event.stopPropagation();
+  location.hash = "#yibi-board";
+});
 
 function syncYibiBoardView() {
   if (!yibiBoardView) return false;
   const open = location.hash === "#yibi-board";
+  document.title = open ? yibiBoardView.title : worldTitle;
   if (!open) worldRouteBeforeBoard = location.hash || "#farm";
   const wasOpen = !yibiBoardView.hidden;
   if (wasOpen === open) return open;
@@ -5243,6 +5374,7 @@ el["open-actions"].addEventListener("click", () => {
 el["open-journal"].addEventListener("click", () => showJournal());
 el["open-shop"].addEventListener("click", () => {
   el["shop-status"].textContent = "";
+  updateVoucherShop();
   el.shop.showModal();
   playEffect(shopOpenSound);
 });
@@ -5257,6 +5389,77 @@ el["purchase-form"].addEventListener("submit", event => {
   else if (plants.has(id)) buySeedling(id);
 });
 const shopCategories = [...el["shop-categories"].querySelectorAll("button")];
+let voucherExchangePending = false;
+let voucherToConfirm;
+const shopVouchers = [1, 2, 5, 10, 20, 50].map(amountYuan => {
+  const card = el["shop-voucher-template"].content.cloneNode(true);
+  const name = `${amountYuan} 元代金券`;
+  card.querySelector(".shop-name").textContent = name;
+  card.querySelector(".shop-voucher-cost").textContent = `${amountYuan * 100} 金币`;
+  const input = card.querySelector("input");
+  input.setAttribute("aria-label", `${name}数量`);
+  const button = card.querySelector("button");
+  button.setAttribute("aria-label", `兑换 ${name}`);
+  button.addEventListener("click", () => {
+    if (!input.reportValidity()) return;
+    const quantity = input.valueAsNumber;
+    const goldCost = amountYuan * 100 * quantity;
+    if (!Number.isSafeInteger(goldCost)) {
+      el["shop-status"].textContent = "兑换数量过大，请减少张数。";
+      return;
+    }
+    voucherToConfirm = { amountYuan, quantity, key: forestSave.key() };
+    el["voucher-confirm-detail"].textContent = `兑换 ${quantity} 张 ${name}，共需 ${goldCost} 金币。`;
+    el["voucher-confirm-dialog"].showModal();
+  });
+  el["shop-vouchers"].insertBefore(card, el["shop-voucher-note"]);
+  return { button, input };
+});
+
+el["voucher-confirm-form"].addEventListener("submit", event => {
+  const dialog = el["voucher-confirm-dialog"];
+  if (event.submitter !== el["voucher-confirm"] || !dialog.open) return;
+  event.preventDefault();
+  dialog.close();
+  const { amountYuan, quantity, key } = voucherToConfirm;
+  if (key === forestSave.key()) void exchangeShopVoucher(amountYuan, quantity);
+});
+
+function updateVoucherShop() {
+  const enabled = !inExperiment && Boolean(forestSave.accountUid()) && !previewAssetUrl;
+  el["shop-voucher-gold"].textContent = state.player.gold;
+  for (const { button, input } of shopVouchers) button.disabled = input.disabled = !enabled || voucherExchangePending;
+  el["shop-voucher-note"].textContent = inExperiment ? "请返回日常田兑换。" : enabled
+    ? "兑换后发到同账号的伊比手账背包，无到期日。" : "登录后即可兑换，代金券发到同账号的伊比手账背包。";
+}
+
+async function exchangeShopVoucher(amountYuan, quantity) {
+  if (inExperiment || voucherExchangePending || !forestSave.accountUid()) return;
+  const key = forestSave.key();
+  voucherExchangePending = true;
+  updateVoucherShop();
+  el["shop-status"].textContent = "正在兑换…";
+  try {
+    const result = await forestSave.redeemForestVoucher(amountYuan, quantity);
+    if (inExperiment || key !== forestSave.key()) return;
+    const messages = {
+      INSUFFICIENT_GOLD: `金币不足，兑换需要 ${amountYuan * 100 * quantity} 金币。`,
+      LOGIN_REQUIRED: "请登录日常田后兑换。",
+      OFFLINE: "请联网后再兑换。",
+      VOUCHER_RETRY: "请等云存档同步完成后重试兑换。",
+      VOUCHER_PENDING: `上次兑换 ${result.quantity ?? 1} 张 ${result.amountYuan} 元代金券的结果待确认，请按原面额和张数重试。`,
+      INVALID_SAVE: "兑换服务尚未更新，请稍后重试。",
+      INVALID_VOUCHER: "无法兑换此面额或张数，请检查后重试。",
+      TOO_LARGE: "云存档已达大小限制，此次兑换未扣金币。",
+    };
+    el["shop-status"].textContent = result.ok ? `已兑换 ${result.quantity ?? 1} 张 ${result.amountYuan ?? amountYuan} 元庄园代金券，请到伊比手账背包查看。`
+      : messages[result.code] ?? "暂时无法确认兑换结果，请点兑换重试。";
+  } finally {
+    voucherExchangePending = false;
+    updateVoucherShop();
+  }
+}
+
 for (const button of shopCategories) {
   button.addEventListener("click", () => {
     for (const category of shopCategories) {
